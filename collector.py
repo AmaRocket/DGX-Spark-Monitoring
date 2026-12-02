@@ -10,17 +10,20 @@ Config via environment:
   LISTEN_HOST  bind address            (default 127.0.0.1)
   LISTEN_PORT  bind port               (default 8081)
   HEALTH_PORT  vLLM port to probe      (default 8100)
+  CACHE_TTL    status cache lifetime   (default 5)
 """
 import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LISTEN_HOST = os.environ.get("LISTEN_HOST", "127.0.0.1")
 LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "8081"))
 HEALTH_PORT = int(os.environ.get("HEALTH_PORT", "8100"))
+CACHE_TTL = float(os.environ.get("CACHE_TTL", "5"))
 
 
 def gpu_stats(samples=3, interval=1.0):
@@ -189,13 +192,33 @@ def collect():
     }
 
 
+_cache_lock = threading.Lock()
+_cache = {"ts": 0.0, "data": None}
+
+
+def collect_cached():
+    """Return collect() output, refreshed at most once per CACHE_TTL seconds.
+
+    A refresh spawns several nvidia-smi subprocesses and takes a couple of
+    seconds; the cache keeps a burst of requests from multiplying that work.
+    """
+    with _cache_lock:
+        now = time.time()
+        if _cache["data"] is not None and now - _cache["ts"] < CACHE_TTL:
+            return _cache["data"]
+        data = collect()
+        _cache["data"] = data
+        _cache["ts"] = now
+        return data
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/":
             self.send_error(404)
             return
         try:
-            body = json.dumps(collect()).encode()
+            body = json.dumps(collect_cached()).encode()
             self.send_response(200)
         except Exception as e:
             body = json.dumps({"error": str(e)}).encode()

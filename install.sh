@@ -31,7 +31,12 @@ if [ "$HERE" != /opt/cluster-status ]; then
     fi
 fi
 
-# 2. systemd service
+# 2. Restrict the env file if present: it can hold API keys.
+if [ -f "$ENV_FILE" ]; then
+    chmod 600 "$ENV_FILE"
+fi
+
+# 3. systemd service
 cat > /etc/systemd/system/cluster-status-collector.service <<EOF
 [Unit]
 Description=Cluster status metrics collector (${NODE_NAME})
