@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Cluster node status collector.
+
+Serves a small JSON status document over HTTP:
+  - per-GPU temperature / utilization / memory (nvidia-smi)
+  - uptime and load average
+  - model health (GET /health on HEALTH_PORT; vLLM or SGLang)
+
+Config via environment:
+  LISTEN_HOST  bind address            (default 127.0.0.1)
+  LISTEN_PORT  bind port               (default 8081)
+  HEALTH_PORT  vLLM port to probe      (default 8100)
+"""
+import json
+import os
+import shutil
+import subprocess
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+LISTEN_HOST = os.environ.get("LISTEN_HOST", "127.0.0.1")
+LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "8081"))
+HEALTH_PORT = int(os.environ.get("HEALTH_PORT", "8100"))
+
+
+def gpu_stats(samples=3, interval=1.0):
+    """Return list of per-GPU dicts, or [] if nvidia-smi is unavailable.
+
+    Utilization is averaged over `samples` readings `interval` seconds apart,
+    because the GB10 reports spiky per-instant utilization (0% right after a
+    request finishes, 96% mid-inference).
+    """
+    if not shutil.which("nvidia-smi"):
+        return []
+    fmt = "index,name,temperature.gpu,utilization.gpu,memory.used,memory.total"
+    utils = {}   # gpu index -> [util readings]
+    last = {}    # gpu index -> last full reading
+    for _ in range(samples):
+        try:
+            out = subprocess.run(
+                ["nvidia-smi", f"--query-gpu={fmt}", "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=10, check=True,
+            ).stdout
+        except Exception:
+            return []
+        for line in out.strip().splitlines():
+            p = [x.strip() for x in line.split(",")]
+            if len(p) != 6:
+                continue
+            def num(v):
+                try:
+                    return float(v)
+                except ValueError:
+                    return 0.0
+            idx, name, temp, util, mem_used, mem_total = p
+            utils.setdefault(int(idx), []).append(num(util))
+            last[int(idx)] = (name, num(temp), num(mem_used), num(mem_total))
+        if len(last) > 1 or samples > 1:
+            time.sleep(interval)
+    gpus = []
+    for idx, (name, temp, mem_used, mem_total) in last.items():
+        us = utils.get(idx, [])
+        gpus.append({
+            "index": idx,
+            "name": name,
+            "temp_c": temp,
+            "util_pct": round(sum(us) / len(us), 1) if us else 0.0,
+            "mem_used_mib": mem_used,
+            "mem_total_mib": mem_total,
+        })
+    return gpus
+
+
+def power_draw_w():
+    """Total board power draw in W (available on GB10 even when memory isn't)."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=power.draw", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout
+        vals = [float(x.strip()) for x in out.strip().splitlines() if x.strip()]
+        return round(sum(vals), 1)
+    except Exception:
+        return None
+
+
+def cpu_info():
+    """CPU core count and rough utilization from load average."""
+    cores = os.cpu_count() or 1
+    try:
+        with open("/proc/loadavg") as f:
+            load1 = float(f.read().split()[0])
+        return cores, min(100, round(100 * load1 / cores))
+    except Exception:
+        return cores, 0
+
+
+def gpu_process_memory():
+    """Total VRAM used by compute processes (GB10 has no per-GPU memory counter)."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-compute-apps=used_memory", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout
+        return sum(float(x.strip()) for x in out.strip().splitlines() if x.strip().isdigit())
+    except Exception:
+        return 0.0
+
+
+def inference_process_running():
+    """Return engine name if an inference worker holds the GPU, else None.
+
+    Worker nodes have no API port, so the GPU compute process is the only signal.
+    """
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-compute-apps=pid,process_name", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout.lower()
+        if "vllm" in out:
+            return "vllm"
+        if "sglang" in out:
+            return "sglang"
+    except Exception:
+        pass
+    return None
+
+
+def model_status():
+    """Probe vLLM /health and /v1/models; return status dict."""
+    status = {"healthy": False, "role": "api", "models": []}
+    auth = []
+    key = os.environ.get("VLLM_API_KEY")
+    if key:
+        auth = ["-H", f"Authorization: Bearer {key}"]
+    try:
+        r = subprocess.run(
+            ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+             "--max-time", "5", f"http://localhost:{HEALTH_PORT}/health"],
+            capture_output=True, text=True, timeout=10,
+        )
+        status["healthy"] = r.stdout.strip() == "200"
+    except Exception:
+        pass
+    if status["healthy"]:
+        try:
+            r = subprocess.run(
+                ["curl", "-s", "--max-time", "6", *auth,
+                 f"http://localhost:{HEALTH_PORT}/v1/models"],
+                capture_output=True, text=True, timeout=10,
+            )
+            status["models"] = [m.get("id") for m in json.loads(r.stdout).get("data", [])]
+        except Exception:
+            pass
+    engine = inference_process_running()
+    if not status["healthy"] and engine:
+        # Worker node: inference compute process holds VRAM but no local API server.
+        status["healthy"] = True
+        status["role"] = "worker"
+        status["engine"] = engine
+    return status
+
+
+def collect():
+    with open("/proc/uptime") as f:
+        uptime_s = float(f.read().split()[0])
+    with open("/proc/loadavg") as f:
+        load = f.read().split()[:3]
+    mem = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            k, v = line.split(":", 1)
+            if k in ("MemTotal", "MemAvailable"):
+                mem[k] = round(float(v.split()[0]) / 1048576, 2)  # GiB
+    cores, cpu_pct = cpu_info()
+    return {
+        "cpu_cores": cores,
+        "cpu_util_pct": cpu_pct,
+        "power_w": power_draw_w(),
+        "hostname": os.uname().nodename,
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "uptime_s": uptime_s,
+        "load": [float(x) for x in load],
+        "mem_total_gib": mem.get("MemTotal"),
+        "mem_available_gib": mem.get("MemAvailable"),
+        "gpus": gpu_stats(),
+        "gpu_proc_mem_mib": gpu_process_memory(),
+        "model": model_status(),
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/":
+            self.send_error(404)
+            return
+        try:
+            body = json.dumps(collect()).encode()
+            self.send_response(200)
+        except Exception as e:
+            body = json.dumps({"error": str(e)}).encode()
+            self.send_response(500)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler).serve_forever()

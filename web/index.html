@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cluster Status</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { font-family: ui-monospace, 'JetBrains Mono', Menlo, monospace; background: #000; color: #e5e7eb; margin: 1.5rem 2rem; }
+  h1 { font-size: 1.15rem; letter-spacing: 1px; font-weight: 700; }
+  h1 .tag { border: 1px solid #4b5563; border-radius: 999px; padding: .15rem .7rem; font-size: .8rem; color: #9ca3af; margin-right: .6rem; }
+  #updated { color: #4b5563; font-size: .8rem; margin-left: .8rem; }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; margin: 1.2rem 0 1.6rem; }
+  .tile { border: 1px solid #374151; border-radius: 8px; padding: .9rem 1.1rem; }
+  .tile .label { font-size: .72rem; letter-spacing: .8px; color: #9ca3af; }
+  .tile .value { font-size: 1.5rem; font-weight: 700; margin-top: .3rem; }
+  .tile .detail { font-size: .72rem; color: #6b7280; margin-top: .15rem; }
+
+  .chartbox { border: 1px solid #374151; border-radius: 8px; padding: .9rem 1.1rem; margin-bottom: 1.6rem; }
+  .chartbox .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .6rem; }
+  .chartbox .title { font-size: .85rem; }
+  .chartbox .title .pill { border: 1px solid #4b5563; border-radius: 999px; padding: .1rem .7rem; margin-left: .5rem; font-size: .75rem; color: #9ca3af; }
+  .legend { font-size: .75rem; margin-bottom: .4rem; }
+  .legend span { margin-right: 1rem; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: .3rem; vertical-align: middle; }
+
+  .cluster-head { font-size: .95rem; font-weight: 700; margin: 1.4rem 0 .8rem; display: flex; align-items: center; gap: .6rem; cursor: pointer; user-select: none; }
+  .cluster-head .pill { background: #14532d; color: #4ade80; border-radius: 999px; padding: .15rem .8rem; font-size: .75rem; }
+  .cluster-head .engine { color: #9ca3af; font-size: .72rem; font-weight: 400; }
+  .cluster-head .tw { color: #6b7280; font-size: .8rem; transition: transform .2s; display: inline-block; }
+  .cluster-head.collapsed .tw { transform: rotate(-90deg); }
+  .noderow { border: 1px solid #374151; border-radius: 8px; padding: 1rem 1.2rem; margin-bottom: .9rem; display: grid; grid-template-columns: 1.2fr repeat(5, 1fr); gap: 1rem; align-items: start; }
+  .noderow .name { font-size: 1.05rem; font-weight: 700; }
+  .noderow .model { font-size: .75rem; margin-top: .3rem; }
+  .noderow .model.up { color: #4ade80; }
+  .noderow .model.down { color: #fca5a5; }
+  .metric .mlabel { font-size: .72rem; color: #9ca3af; letter-spacing: .5px; }
+  .metric .mvalue { font-size: 1.15rem; font-weight: 700; margin: .2rem 0 .35rem; }
+  .metric .mdetail { font-size: .68rem; color: #6b7280; margin-top: .25rem; }
+  .bar { background: #1f2937; border-radius: 3px; height: 5px; width: 100%; overflow: hidden; }
+  .bar > div { height: 5px; border-radius: 3px; transition: width 1.2s cubic-bezier(.4,0,.2,1); }
+  .noderow, .cluster-head { transition: opacity .4s ease; }
+  #chart polyline { transition: opacity .6s ease; stroke-linejoin: round; stroke-linecap: round; }
+  .tile .value, .metric .mvalue { transition: color .3s ease; }
+  .cpu-c { background: #a3e635; } .mem-c { background: #c084fc; } .gpu-c { background: #38bdf8; }
+  .temp-cool { color: #4ade80; } .temp-warm { color: #fbbf24; } .temp-hot { color: #f87171; }
+  .err { color: #fca5a5; font-size: .8rem; }
+</style>
+</head>
+<body>
+<h1><span class="tag">CLUSTER</span><span id="cluster-name"></span> <span id="updated"></span></h1>
+
+<div class="tiles">
+  <div class="tile"><div class="label">GPU UTILIZATION</div><div class="value" id="t-gpu">–</div><div class="detail" id="t-gpu-d"></div></div>
+  <div class="tile"><div class="label">SYSTEM MEMORY</div><div class="value" id="t-mem">–</div><div class="detail" id="t-mem-d"></div></div>
+  <div class="tile"><div class="label">MODEL</div><div class="value" id="t-model">–</div><div class="detail" id="t-model-d"></div></div>
+  <div class="tile"><div class="label">POWER</div><div class="value" id="t-power">–</div><div class="detail" id="t-power-d"></div></div>
+</div>
+
+<div class="chartbox">
+  <div class="head"><span class="title">Trends <span class="pill">GPU Utilization (%)</span></span></div>
+  <div class="legend" id="legend"></div>
+  <div style="display:flex">
+    <div style="display:flex; flex-direction:column; justify-content:space-between; font-size:.68rem; color:#6b7280; text-align:right; padding-right:6px">
+      <span>100%</span><span>50%</span><span>0%</span>
+    </div>
+    <div style="flex:1">
+      <svg id="chart" viewBox="0 0 600 160" preserveAspectRatio="none" style="width:100%; height:170px; display:block"></svg>
+      <div style="display:flex; justify-content:space-between; font-size:.68rem; color:#6b7280">
+        <span>5m ago</span><span>2.5m ago</span><span>now</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="tiles" id="cluster-tiles"></div>
+
+<div id="rows"></div>
+
+<script src="config.js"></script>
+<script>
+// Cluster config comes from config.js: a list of clusters, each with a name,
+// engine and its nodes. See web/config.js.example. config.js is gitignored so
+// cluster topology never leaks into a public repo.
+const CFG = window.DASHBOARD_CONFIG || { clusters: [] };
+const CLUSTERS = CFG.clusters;
+// Nodes may be "name" strings or {name, role} objects; role: "head" | "worker".
+const NODES = CLUSTERS.flatMap(c => c.nodes.map(n => {
+  const o = typeof n === "string" ? { name: n } : n;
+  return { name: o.name, role: o.role || "", cluster: c.name, engine: c.engine };
+}));
+document.getElementById("cluster-name").textContent = CFG.title || "";
+const COLORS = ["#e879f9", "#38bdf8", "#4ade80", "#fbbf24", "#fb923c", "#f87171", "#a3e635", "#22d3ee"];
+const REFRESH_MS = 5000;           // datapoint cadence
+const MAXPTS = 61;                 // ~5 min of history
+const HIST = {};                   // node -> [util samples]
+NODES.forEach(n => HIST[n.name] = []);
+const collapsed = new Set();       // cluster names currently collapsed
+try { JSON.parse(localStorage.getItem("cs-collapsed") || "[]").forEach(c => collapsed.add(c)); } catch (e) {}
+
+// Build per-cluster sections with clickable headers (collapse/expand).
+function buildSections() {
+  const rows = document.getElementById("rows");
+  rows.innerHTML = "";
+  for (const c of CLUSTERS) {
+    const head = document.createElement("div");
+    head.className = "cluster-head";
+    head.innerHTML = `<span class="tw">▼</span><span class="cname">${c.name}</span>` +
+      `<span class="engine">${c.engine || ""}</span>` +
+      `<span class="pill" id="online-${c.name}">– online</span>`;
+    head.onclick = () => {
+      head.classList.toggle("collapsed");
+      const hidden = head.classList.contains("collapsed");
+      if (hidden) collapsed.add(c.name); else collapsed.delete(c.name);
+      c.nodes.forEach(n => {
+        const name = typeof n === "string" ? n : n.name;
+        document.getElementById(`row-${name}`).style.display = hidden ? "none" : "";
+      });
+      localStorage.setItem("cs-collapsed", JSON.stringify([...collapsed]));
+      drawChart();   // drop/show this cluster's lines immediately
+    };
+    const sec = document.createElement("div");
+    sec.id = "sec-" + c.name;
+    sec.appendChild(head);
+    const body = document.createElement("div");
+    body.id = "body-" + c.name;
+    sec.appendChild(body);
+    rows.appendChild(sec);
+    // Pre-create node rows in config order so display order is stable
+    // regardless of fetch completion order.
+    c.nodes.forEach(n => {
+      const name = typeof n === "string" ? n : n.name;
+      const el = document.createElement("div");
+      el.className = "noderow";
+      el.id = `row-${name}`;
+      el.innerHTML = `<div class="name">${name}</div><div class="model">waiting…</div>`;
+      body.appendChild(el);
+    });
+  }
+  // Restore collapsed state from last session (without re-triggering clicks).
+  collapsed.forEach(id => {
+    const head = document.getElementById("sec-" + id)?.querySelector(".cluster-head");
+    if (!head) return;
+    head.classList.add("collapsed");
+    const c = CLUSTERS.find(x => x.name === id);
+    c.nodes.forEach(n => {
+      const name = typeof n === "string" ? n : n.name;
+      document.getElementById(`row-${name}`).style.display = "none";
+    });
+  });
+}
+buildSections();
+
+// Cluster overview tiles pinned to the top — every cluster (and its nodes)
+// stays visible here even when its section is collapsed.
+function buildOverview() {
+  const t = document.getElementById("cluster-tiles");
+  t.innerHTML = CLUSTERS.map(c =>
+    `<div class="tile"><div class="label">${c.name.toUpperCase()}${c.engine ? " · " + c.engine.toUpperCase() : ""}</div>` +
+    `<div class="value" id="ov-${c.name}">–</div>` +
+    `<div class="detail" id="ovd-${c.name}">${c.nodes.map(n => typeof n === "string" ? n : n.name).join(" · ")}</div></div>`
+  ).join("");
+}
+buildOverview();
+
+function fmtUptime(s) {
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600);
+  return d ? `${d}d ${h}h` : `${h}h`;
+}
+function tempClass(t) { return t >= 70 ? "temp-hot" : t >= 55 ? "temp-warm" : "temp-cool"; }
+function barEl(pct, cls) { return `<div class="bar"><div class="${cls}" style="width:${Math.max(1, Math.min(100, pct))}%"></div></div>`; }
+
+function drawChart() {
+  const svg = document.getElementById("chart");
+  const W = 600, H = 160;
+  let grid = `<line x1="0" y1="${H-1}" x2="${W}" y2="${H-1}" stroke="#374151"/>`
+    + `<line x1="0" y1="1" x2="${W}" y2="1" stroke="#1f2937"/>`
+    + `<line x1="0" y1="${H/2}" x2="${W}" y2="${H/2}" stroke="#1f2937"/>`;
+  let labels = "";
+  let lines = "";
+  const visible = NODES.filter(n => !collapsed.has(n.cluster));
+  visible.forEach((n, i) => {
+    const h = HIST[n.name].slice(-MAXPTS);
+    if (h.length < 2) return;
+    const pts = h.map((p, j) =>
+      `${(j / (MAXPTS - 1) * W).toFixed(1)},${(H - Math.min(100, p) / 100 * (H - 4) - 2).toFixed(1)}`).join(" ");
+    lines += `<polyline points="${pts}" fill="none" stroke="${COLORS[NODES.indexOf(n) % COLORS.length]}" stroke-width="2" vector-effect="non-scaling-stroke" opacity="0.9"/>`;
+  });
+  svg.innerHTML = grid + labels + lines;
+  document.getElementById("legend").innerHTML =
+    visible.map((n, i) => `<span><span class="sw" style="background:${COLORS[NODES.indexOf(n) % COLORS.length]}"></span>${n.name}</span>`).join("")
+    + (visible.length < NODES.length ? `<span style="color:#6b7280">${NODES.length - visible.length} hidden (collapsed)</span>` : "");
+}
+
+function render(data, error, node) {
+  const el = document.getElementById(`row-${node.name}`);
+  if (!el) return;
+  if (error) { el.innerHTML = `<div class="name">${node.name}</div><div class="err">${error}</div>`; return; }
+  const g = data.gpus[0] || {};
+  const memPct = 100 * (data.mem_total_gib - data.mem_available_gib) / data.mem_total_gib;
+  // Role label: prefer config (head/worker); fall back to collector report.
+  const role = node.role || (data.model.role === "worker" ? "worker" : "");
+  const roleTxt = role ? role + " · " : "";
+  // Engine label: only claim an engine when there is a real model/API behind it.
+  const engine = node.engine || data.model.engine || "";
+  const engineTxt = data.model.healthy
+    ? (data.model.models[0] || (engine ? engine + " up" : "up"))
+    : "model down";
+  const modelTxt = data.model.healthy ? roleTxt + engineTxt : "model down";
+  el.innerHTML = `
+    <div><div class="name">${node.name}${role ? ` <span style="font-size:.68rem;color:#9ca3af">${role}</span>` : ""}</div>
+      <div class="model ${data.model.healthy ? "up" : "down"}">${data.model.healthy ? "● " + modelTxt : "● model down"}</div>
+      <div class="model" style="color:#6b7280">up ${fmtUptime(data.uptime_s)}</div></div>
+    <div class="metric"><div class="mlabel">CPU</div><div class="mvalue">${data.cpu_util_pct}%</div>${barEl(data.cpu_util_pct, "cpu-c")}<div class="mdetail">${data.cpu_cores} logical cores</div></div>
+    <div class="metric"><div class="mlabel">MEMORY</div><div class="mvalue">${Math.round(memPct)}%</div>${barEl(memPct, "mem-c")}<div class="mdetail">${(data.mem_total_gib - data.mem_available_gib).toFixed(0)} GB of ${data.mem_total_gib.toFixed(0)} GB</div></div>
+    <div class="metric"><div class="mlabel">GPU</div><div class="mvalue">${g.util_pct ?? 0}%</div>${barEl(g.util_pct || 0, "gpu-c")}<div class="mdetail">VRAM ${data.gpu_proc_mem_mib ? (data.gpu_proc_mem_mib / 1024).toFixed(0) + "G" : "—"}</div></div>
+    <div class="metric"><div class="mlabel">TEMP</div><div class="mvalue ${tempClass(g.temp_c || 0)}">${g.temp_c ?? "—"}°C</div></div>
+    <div class="metric"><div class="mlabel">POWER</div><div class="mvalue">${data.power_w != null ? data.power_w + "W" : "—"}</div></div>`;
+}
+
+function tiles(all) {
+  const ok = all.filter(Boolean);
+  const utils = ok.map(d => d.gpus[0]?.util_pct || 0);
+  const avg = utils.length ? Math.round(utils.reduce((a, b) => a + b, 0) / utils.length) : 0;
+  document.getElementById("t-gpu").textContent = `${avg}%`;
+  document.getElementById("t-gpu-d").textContent = utils.length ? `avg · ${Math.min(...utils)}% min / ${Math.max(...utils)}% max` : "";
+  const memUsed = ok.reduce((a, d) => a + (d.mem_total_gib - d.mem_available_gib), 0);
+  const memTot = ok.reduce((a, d) => a + d.mem_total_gib, 0);
+  document.getElementById("t-mem").textContent = `${memUsed.toFixed(0)} GB`;
+  document.getElementById("t-mem-d").textContent = `used of ${memTot.toFixed(0)} GB across all clusters`;
+  const up = ok.filter(d => d.model.healthy).length;
+  document.getElementById("t-model").textContent = `${up}/${ok.length}`;
+  document.getElementById("t-model-d").textContent = ok.flatMap(d => d.model.models).join(", ") || "inference engines running";
+  const pw = ok.reduce((a, d) => a + (d.power_w || 0), 0);
+  document.getElementById("t-power").textContent = pw ? `${pw.toFixed(0)} W` : "—";
+  document.getElementById("t-power-d").textContent = "total GPU board draw";
+  // Per-cluster online pill + overview tile
+  CLUSTERS.forEach((c, i) => {
+    const cOk = c.nodes.map(n => {
+      const name = typeof n === "string" ? n : n.name;
+      return all[NODES.findIndex(x => x.name === name)];
+    }).filter(Boolean);
+    const upc = cOk.filter(d => d.model.healthy).length;
+    const el = document.getElementById(`online-${c.name}`);
+    if (el) {
+      el.textContent = `${upc}/${c.nodes.length} up`;
+      el.style.background = upc === c.nodes.length ? "#14532d" : upc ? "#713f12" : "#7f1d1d";
+    }
+    const ov = document.getElementById(`ov-${c.name}`);
+    if (ov) {
+      ov.textContent = `${upc}/${c.nodes.length} up`;
+      ov.style.color = upc === c.nodes.length ? "#4ade80" : upc ? "#fbbf24" : "#f87171";
+    }
+  });
+}
+
+async function refresh() {
+  // Fetch all nodes in parallel — sequential awaits would stack each node's
+  // GPU-sampling delay and stall the first paint.
+  const all = await Promise.all(NODES.map(async (node) => {
+    try {
+      const r = await fetch(`/api/${node.name}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      HIST[node.name].push(d.gpus[0]?.util_pct || 0);
+      if (HIST[node.name].length > MAXPTS) HIST[node.name].shift();
+      render(d, null, node);
+      return d;
+    } catch (e) {
+      render(null, String(e), node);
+      return null;
+    }
+  }));
+  tiles(all);
+  drawChart();
+  document.getElementById("updated").textContent = `· refreshed ${new Date().toLocaleTimeString()}`;
+}
+
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>

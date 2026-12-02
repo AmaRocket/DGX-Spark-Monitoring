@@ -1,0 +1,16 @@
+[Unit]
+Description=Cluster status metrics collector (@NODE_NAME@)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=-@ENV_FILE@
+ExecStart=/usr/bin/python3 /opt/cluster-status/collector.py
+Environment=LISTEN_HOST=@LISTEN_HOST@
+Environment=LISTEN_PORT=@LISTEN_PORT@
+Environment=HEALTH_PORT=@HEALTH_PORT@
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

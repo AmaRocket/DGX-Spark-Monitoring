@@ -1,0 +1,11 @@
+# Include inside the nginx server block that fronts your dashboard
+# (the "funnel" node). One /api/<node> location per node.
+# --- cluster-status dashboard ---
+location /status/ {
+    alias /var/www/cluster-status/;
+    index index.html;
+}
+location /api/@NODE_NAME@ {
+    proxy_pass http://@LISTEN_HOST@:@LISTEN_PORT@/;
+    proxy_set_header Host $host;
+}

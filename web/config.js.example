@@ -1,0 +1,28 @@
+// Copy this file to config.js and edit it for your clusters.
+// config.js is gitignored so cluster-specific values stay out of the repo.
+window.DASHBOARD_CONFIG = {
+  // Optional overall title shown in the header.
+  title: "GPU Fleet",
+
+  // One entry per cluster. Nodes are exposed by your nginx /api/<node>
+  // locations; each node may be a plain string or an object with a role
+  // label ("head"/"worker") shown next to the node name. Order here is
+  // the display order and defines the trend-chart color order. Engine is
+  // just a display label for the cluster header (the collector also
+  // auto-detects vllm/sglang per node).
+  clusters: [
+    {
+      name: "Cluster-A",
+      engine: "vLLM",
+      nodes: [
+        { name: "node-1", role: "head" },
+        { name: "node-2", role: "worker" },
+      ],
+    },
+    {
+      name: "Cluster-B",
+      engine: "SGLang",
+      nodes: [{ name: "node-3" }],
+    },
+  ],
+};
