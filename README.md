@@ -1,4 +1,5 @@
 # Cluster Status Dashboard
+![img.png](img.png)
 
 A dependency-free status dashboard for small GPU clusters: a per-node Python
 metrics collector, a static HTML/JS dashboard, and the nginx/systemd glue to
