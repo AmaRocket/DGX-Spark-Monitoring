@@ -31,30 +31,30 @@
   .cluster-head .engine { color: #9ca3af; font-size: .72rem; font-weight: 400; }
   .cluster-head .tw { color: #6b7280; font-size: .8rem; transition: transform .2s; display: inline-block; }
   .cluster-head.collapsed .tw { transform: rotate(-90deg); }
-  .noderow { border: 1px solid #374151; border-radius: 8px; padding: 1rem 1.2rem; margin-bottom: .9rem; display: grid; grid-template-columns: 1.15fr 1fr 1.1fr 1fr; gap: 1rem; align-items: start; }
-  .noderow .name { font-size: 1.05rem; font-weight: 700; }
-  .noderow .model { font-size: .75rem; margin-top: .3rem; }
+  .noderow { border: 1px solid #374151; border-radius: 8px; padding: .55rem 1rem; margin-bottom: .45rem; display: grid; grid-template-columns: 1.25fr .8fr .95fr .8fr .75fr; gap: .8rem; align-items: center; }
+  .noderow .name { font-size: 1rem; font-weight: 700; }
+  .noderow .model { font-size: .72rem; margin-top: .15rem; }
   .noderow .model.up { color: #4ade80; }
   .noderow .model.down { color: #fca5a5; }
-  .ring { --pct: 0; --ring: #4ade80; width: 64px; height: 64px; border-radius: 50%; margin: .45rem auto 0; display: grid; place-items: center; background: conic-gradient(var(--ring) calc(var(--pct) * 1%), #374151 0); }
-  .ring::after { content: ""; width: 52px; height: 52px; border-radius: 50%; background: #0a0a0a; }
+  .ring { --pct: 0; --ring: #4ade80; width: 44px; height: 44px; border-radius: 50%; margin: .15rem auto 0; display: grid; place-items: center; background: conic-gradient(var(--ring) calc(var(--pct) * 1%), #374151 0); }
+  .ring::after { content: ""; width: 36px; height: 36px; border-radius: 50%; background: #0a0a0a; }
   .ring-cell { text-align: center; }
-  .ring-cell .rlabel { font-size: .72rem; color: #9ca3af; letter-spacing: .5px; }
-  .ring-cell .rlabel::before { margin-right: .35rem; }
+  .ring-cell .rlabel { font-size: .68rem; color: #9ca3af; letter-spacing: .5px; }
+  .ring-cell .rlabel::before { margin-right: .3rem; }
   .ring-cell.cpu .rlabel::before { content: "◌"; color: #4ade80; }
   .ring-cell.mem .rlabel::before { content: "▤"; color: #4ade80; }
   .ring-cell.gpu .rlabel::before { content: "▦"; color: #4ade80; }
-  .ring-cell .rv { font-size: 1rem; font-weight: 700; margin-top: .35rem; }
-  .ring-cell .rv b { font-size: 1.15rem; }
-  .ring-cell .rd { font-size: .68rem; color: #6b7280; margin-top: .1rem; }
-  .heatmap { display: flex; flex-wrap: wrap; gap: 3px; margin-top: .5rem; }
-  .heatmap i { width: 14px; height: 12px; border-radius: 2px; background: #1f2937; }
-  .heat-scale { display: flex; align-items: center; gap: 6px; font-size: .68rem; color: #6b7280; margin-top: .55rem; }
-  .heat-scale .grad { width: 90px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #4ade80, #fbbf24, #f87171); }
-  .sidechips { display: flex; flex-direction: column; gap: .8rem; align-items: stretch; }
-  .chip { border: 1px solid #374151; border-radius: 8px; padding: .55rem .8rem; }
-  .chip .cl { font-size: .72rem; color: #9ca3af; letter-spacing: .4px; }
-  .chip .cv { font-size: 1.05rem; font-weight: 700; margin-top: .15rem; }
+  .ring-cell .rv { font-size: .85rem; font-weight: 700; margin-top: .2rem; }
+  .ring-cell .rv b { font-size: 1rem; }
+  .ring-cell .rd { font-size: .64rem; color: #6b7280; margin-top: .05rem; }
+  .heatmap { display: flex; flex-wrap: wrap; gap: 2px; margin-top: .35rem; }
+  .heatmap i { width: 11px; height: 10px; border-radius: 2px; background: #1f2937; }
+  .heat-scale { display: flex; align-items: center; gap: 5px; font-size: .64rem; color: #6b7280; margin-top: .35rem; }
+  .heat-scale .grad { width: 70px; height: 7px; border-radius: 4px; background: linear-gradient(90deg, #4ade80, #fbbf24, #f87171); }
+  .sidechips { display: flex; flex-direction: column; gap: .35rem; align-items: stretch; }
+  .chip { border: 1px solid #374151; border-radius: 6px; padding: .25rem .55rem; display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+  .chip .cl { font-size: .66rem; color: #9ca3af; letter-spacing: .3px; }
+  .chip .cv { font-size: .92rem; font-weight: 700; }
   .noderow, .cluster-head { transition: opacity .4s ease; }
   #chart polyline { transition: opacity .6s ease; stroke-linejoin: round; stroke-linecap: round; }
   .tile .value, .metric .mvalue { transition: color .3s ease; }
@@ -232,20 +232,20 @@ function render(data, error, node) {
   const vram = data.gpu_proc_mem_mib ? (data.gpu_proc_mem_mib / 1024).toFixed(0) + " GB" : "—";
   const cores = data.cpu_core_utils || [];
   el.innerHTML = `
-    <div><div class="name">${node.name}${role ? ` <span style="font-size:.68rem;color:#9ca3af">${role}</span>` : ""}</div>
-      <div class="model ${data.model.healthy ? "up" : "down"}">${data.model.healthy ? "● " + modelTxt : "● model down"}</div>
-      <div class="model" style="color:#6b7280">up ${fmtUptime(data.uptime_s)}</div>
+    <div><div class="name">${node.name}${role ? ` <span style="font-size:.66rem;color:#9ca3af">${role}</span>` : ""}
+      <span class="model ${data.model.healthy ? "up" : "down"}" style="margin-left:.4rem">${data.model.healthy ? "● " + modelTxt : "● model down"} · up ${fmtUptime(data.uptime_s)}</span></div>
       <div class="heatmap" title="per-core CPU utilization">${cores.map(c => `<i style="background:${heatColor(c)}"></i>`).join("")}</div>
       <div class="heat-scale"><span>0%</span><span class="grad"></span><span>100%</span></div></div>
     <div class="ring-cell cpu"><div class="rlabel">CPU</div><div class="ring" style="--pct:${data.cpu_util_pct}"></div>
-      <div class="rv"><b>${data.cpu_util_pct}%</b> used</div><div class="rd">${data.cpu_cores} logical cores</div></div>
+      <div class="rv"><b>${data.cpu_util_pct}%</b> used</div><div class="rd">${data.cpu_cores} cores</div></div>
     <div class="ring-cell mem"><div class="rlabel">MEMORY</div><div class="ring" style="--pct:${memPct}"></div>
-      <div class="rv"><b>${(data.mem_total_gib - data.mem_available_gib).toFixed(0)} GB</b> used</div><div class="rd">of ${data.mem_total_gib.toFixed(0)} GB total</div></div>
+      <div class="rv"><b>${(data.mem_total_gib - data.mem_available_gib).toFixed(0)} GB</b> used</div><div class="rd">of ${data.mem_total_gib.toFixed(0)} GB</div></div>
+    <div class="ring-cell gpu"><div class="rlabel">GPU</div><div class="ring" style="--pct:${g.util_pct || 0}"></div>
+      <div class="rv"><b>${g.util_pct ?? 0}%</b> used</div><div class="rd">VRAM ${vram}</div></div>
     <div class="sidechips">
-      <div class="ring-cell gpu"><div class="rlabel">GPU</div><div class="ring" style="--pct:${g.util_pct || 0}"></div>
-        <div class="rv"><b>${g.util_pct ?? 0}%</b> used</div><div class="rd">VRAM ${vram}</div></div>
-      <div class="chip"><div class="cl">Device Temp</div><div class="cv ${tempClass(g.temp_c || 0)}">${g.temp_c ?? "—"}° C</div></div>
-      <div class="chip"><div class="cl">Device Power</div><div class="cv">${data.power_w != null ? data.power_w.toFixed(1) + "W" : "—"}</div></div>
+      <div class="chip"><span class="cl">Temp</span><span class="cv ${tempClass(g.temp_c || 0)}">${g.temp_c ?? "—"}°C</span></div>
+      <div class="chip"><span class="cl">Power</span><span class="cv">${data.power_w != null ? data.power_w.toFixed(1) + "W" : "—"}</span></div>
+      <div class="chip"><span class="cl">Uptime</span><span class="cv">${fmtUptime(data.uptime_s)}</span></div>
     </div>`;
 }
 
