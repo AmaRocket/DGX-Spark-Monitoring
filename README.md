@@ -1,5 +1,4 @@
 # Cluster Status Dashboard
-![img.png](img.png)
 
 A dependency-free status dashboard for small GPU clusters: a per-node Python
 metrics collector, a static HTML/JS dashboard, and the nginx/systemd glue to
@@ -53,42 +52,25 @@ The dashboard is served at `https://<funnel-host>/status/`.
 
 ## Production deployment notes
 
-The reference deployment monitors one 4-node DGX Spark cluster running
-GLM-5.3-Flash on a switchless ring (vLLM TP=RING4):
+The reference deployment monitors multiple clusters from a single dashboard:
 
-- **spark-3** — head (rank 0), serves the OpenAI-compatible API on **:8002**
-- **spark-4, spark-1, spark-2** — ring workers (vLLM compute processes, no local API)
+- **Cluster A** (SGLang): head node + worker node
+- **Cluster B** (vLLM): head node + worker node
+- A standalone GPU workstation as a single-node cluster
 
-The dashboard is served from spark-1: an nginx router on `127.0.0.1:8090`
-serves the static dashboard and proxies `/api/<node>` to each collector
-(spark-1's own collector binds `127.0.0.1:8082`; the other three bind their
-tailscale IP on `:8081`). The public surface is a Tailscale funnel mounting
-`/status` and `/api` onto that router.
+The dashboard is served from the head node of cluster A: an nginx router on a
+loopback port serves the static dashboard and proxies `/api/<node>` to each
+collector's bind address. The public surface is a Tailscale funnel that mounts
+`/status` and `/api` onto that router (specific hostnames and IPs are
+tailnet-private and intentionally not documented here).
 
-| Node | Role | Collector bind | Port | HEALTH_PORT |
-|---|---|---|---|---|
-| spark-1 | dashboard host + worker | 127.0.0.1 | 8082 | 8002 |
-| spark-2 | worker | <tailscale-ip> | 8081 | 8002 |
-| spark-3 | head (API) | <tailscale-ip> | 8081 | 8002 |
-| spark-4 | worker | <tailscale-ip> | 8081 | 8002 |
-
-- All collectors probe the ring engine on **:8002** (`HEALTH_PORT` in the
-  systemd unit). The spark-3 unit loads `VLLM_API_KEY` from
-  `/etc/cluster-status/collector.env` so `/v1/models` returns the served model
-  id; worker nodes need no key — they are classified via the vLLM GPU compute
-  process.
-- Funnel config on spark-1 (`sudo tailscale funnel status`): exactly two
-  mounts, `/api` and `/status`, both → `http://127.0.0.1:8090`. Path mounts
-  need `--set-path`; a bare target replaces the whole config:
-
-  ```bash
-  sudo tailscale funnel --bg --https=443 --set-path=/api http://127.0.0.1:8090/api
-  sudo tailscale funnel --bg --https=443 --set-path=/status http://127.0.0.1:8090/status
-  ```
-
-- Dashboard node list: a single cluster (`RATAMAHATA`, engine vLLM) in
-  `/var/www/cluster-status/config.js` on spark-1 — spark-3 (head), then
-  spark-4, spark-1, spark-2 in ring/rank order.
+| Node | Role | Collector bind | Port |
+|---|---|---|---|
+| cluster A head | dashboard host | 127.0.0.1 | 8082 |
+| cluster A worker | worker | <tailnet-ip> | 8081 |
+| cluster B head | head | <tailnet-ip> | 8081 |
+| cluster B worker | worker | <tailnet-ip> | 8081 |
+| workstation | standalone | <tailnet-ip> | 8081 |
 
 The collector auto-detects the inference engine (vLLM or SGLang) from the GPU
 compute process on worker nodes; the engine label in `config.js` is used for
@@ -98,6 +80,10 @@ the cluster header.
 
 - Datapoints refresh every **5 s**; the trend chart keeps ~5 minutes of
   history (61 points).
+- Node rows are styled like the nvidia-smi dashboard: **donut rings** for
+  CPU / memory / GPU utilization, a **per-core CPU heatmap** (one
+  green→amber→red square per logical core, with a gradient scale), and
+  Device Temp / Power / Uptime chips on the right.
 - Cluster headers are **clickable** to collapse/expand their node rows.
   Collapsed clusters are also removed from the trend chart and legend (a
   "N hidden" note appears instead). Collapse state is remembered per browser
@@ -118,7 +104,8 @@ Each collector answers `GET /` on `LISTEN_HOST:LISTEN_PORT` with a JSON doc:
 ```json
 {
   "hostname": "node-1", "uptime_s": 86400, "load": [0.1, 0.2, 0.2],
-  "cpu_cores": 16, "cpu_util_pct": 12, "power_w": 42.0,
+  "cpu_cores": 16, "cpu_util_pct": 12, "cpu_core_utils": [5, 8, 3],
+  "power_w": 42.0,
   "mem_total_gib": 128.0, "mem_available_gib": 96.0,
   "gpus": [{"index": 0, "name": "GPU", "temp_c": 55, "util_pct": 30,
             "mem_used_mib": 1024, "mem_total_mib": 8192}],
@@ -126,3 +113,7 @@ Each collector answers `GET /` on `LISTEN_HOST:LISTEN_PORT` with a JSON doc:
   "model": {"healthy": true, "role": "api", "models": ["my-model"]}
 }
 ```
+
+`cpu_core_utils` is the per-core CPU utilization (%) measured over a short
+`/proc/stat` delta on each request (one entry per logical core); the dashboard
+renders it as the CPU heatmap.
