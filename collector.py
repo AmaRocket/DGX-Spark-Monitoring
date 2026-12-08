@@ -98,6 +98,35 @@ def cpu_info():
         return cores, 0
 
 
+def _proc_stat_cores():
+    """Snapshot per-core (idle, total) jiffies from /proc/stat."""
+    cores = {}
+    with open("/proc/stat") as f:
+        for line in f:
+            if line.startswith("cpu") and line[3].isdigit():
+                p = line.split()
+                vals = [int(x) for x in p[1:9]]  # user..steal
+                idle = vals[3] + (vals[4] if len(vals) > 4 else 0)  # idle + iowait
+                cores[int(p[0][3:])] = (idle, sum(vals))
+    return cores
+
+
+def cpu_core_utils(sample_s=0.3):
+    """Per-core utilization (%) from a short /proc/stat delta sample."""
+    try:
+        a = _proc_stat_cores()
+        time.sleep(sample_s)
+        b = _proc_stat_cores()
+        out = []
+        for i in sorted(a):
+            di = b[i][0] - a[i][0]
+            dt = b[i][1] - a[i][1]
+            out.append(min(100, max(0, round(100 * (1 - di / dt)))) if dt > 0 else 0)
+        return out
+    except Exception:
+        return []
+
+
 def gpu_process_memory():
     """Total VRAM used by compute processes (GB10 has no per-GPU memory counter)."""
     try:
@@ -179,6 +208,7 @@ def collect():
     return {
         "cpu_cores": cores,
         "cpu_util_pct": cpu_pct,
+        "cpu_core_utils": cpu_core_utils(),
         "power_w": power_draw_w(),
         "hostname": os.uname().nodename,
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
