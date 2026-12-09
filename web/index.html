@@ -122,6 +122,10 @@ const NODES = CLUSTERS.flatMap(c => c.nodes.map(n => {
   return { name: o.name, role: o.role || "", cluster: c.name, engine: c.engine };
 }));
 document.getElementById("cluster-name").textContent = CFG.title || "";
+// Escape interpolated strings before they hit innerHTML: node names come from
+// config.js, but model ids and error text come from the network.
+const esc = (s) => String(s).replace(/[&<>"']/g,
+  (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const COLORS = ["#e879f9", "#38bdf8", "#a3e635", "#fbbf24", "#fb923c", "#f87171", "#4ade80", "#22d3ee"];
 const REFRESH_MS = 1000;           // datapoint cadence — 1 s like nvtop's default
 const MAXPTS = 121;                // ~2 min of rolling history at 1 sample/s
@@ -194,11 +198,6 @@ function buildOverview() {
   ).join("");
 }
 buildOverview();
-
-// Escape interpolated strings before they hit innerHTML: node names come from
-// config.js, but model ids and error text come from the network.
-const esc = (s) => String(s).replace(/[&<>"']/g,
-  (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 function fmtUptime(s) {
   const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600);
