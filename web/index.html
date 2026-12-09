@@ -99,7 +99,7 @@
     <div style="flex:1">
       <svg id="chart" viewBox="0 0 600 160" preserveAspectRatio="none" style="width:100%; height:170px; display:block"></svg>
       <div style="display:flex; justify-content:space-between; font-size:.68rem; color:#6b7280">
-        <span>5m ago</span><span>2.5m ago</span><span>now</span>
+        <span>2m ago</span><span>1m ago</span><span>now</span>
       </div>
     </div>
   </div>
@@ -123,8 +123,8 @@ const NODES = CLUSTERS.flatMap(c => c.nodes.map(n => {
 }));
 document.getElementById("cluster-name").textContent = CFG.title || "";
 const COLORS = ["#e879f9", "#38bdf8", "#a3e635", "#fbbf24", "#fb923c", "#f87171", "#4ade80", "#22d3ee"];
-const REFRESH_MS = 5000;           // datapoint cadence
-const MAXPTS = 61;                 // ~5 min of history
+const REFRESH_MS = 1000;           // datapoint cadence — 1 s like nvtop's default
+const MAXPTS = 121;                // ~2 min of rolling history at 1 sample/s
 const HIST = {};                   // node -> [util samples]
 NODES.forEach(n => HIST[n.name] = []);
 const collapsed = new Set();       // cluster names currently collapsed
