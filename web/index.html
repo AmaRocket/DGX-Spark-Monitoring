@@ -27,30 +27,30 @@
   .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: .3rem; vertical-align: middle; }
 
   .cluster-head { font-size: .95rem; font-weight: 700; margin: 1.4rem 0 .8rem; display: flex; align-items: center; gap: .6rem; cursor: pointer; user-select: none; }
-  .cluster-head .pill { background: #14532d; color: #4ade80; border-radius: 999px; padding: .15rem .8rem; font-size: .75rem; }
+  .cluster-head .pill { background: #14532d; color: #a3e635; border-radius: 999px; padding: .15rem .8rem; font-size: .75rem; }
   .cluster-head .engine { color: #9ca3af; font-size: .72rem; font-weight: 400; }
   .cluster-head .tw { color: #6b7280; font-size: .8rem; transition: transform .2s; display: inline-block; }
   .cluster-head.collapsed .tw { transform: rotate(-90deg); }
-  .noderow { border: 1px solid #374151; border-radius: 8px; padding: .6rem 1.1rem; margin-bottom: .5rem; display: grid; grid-template-columns: 1.25fr .8fr .95fr .8fr .75fr; gap: .9rem; align-items: center; }
+  .noderow { border: 1px solid #374151; border-radius: 8px; padding: .6rem 1.1rem; margin-bottom: .5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: .9rem; align-items: center; }
   .noderow .name { font-size: 1.1rem; font-weight: 700; }
   .noderow .model { font-size: .78rem; margin-top: .15rem; }
-  .noderow .model.up { color: #4ade80; }
+  .noderow .model.up { color: #a3e635; }
   .noderow .model.down { color: #fca5a5; }
-  .ring { --pct: 0; --ring: #4ade80; width: 48px; height: 48px; border-radius: 50%; margin: .15rem auto 0; display: grid; place-items: center; background: conic-gradient(var(--ring) calc(var(--pct) * 1%), #374151 0); }
+  .ring { --pct: 0; --ring: #a3e635; width: 48px; height: 48px; border-radius: 50%; margin: .15rem auto 0; display: grid; place-items: center; background: conic-gradient(var(--ring) calc(var(--pct) * 1%), #374151 0); }
   .ring::after { content: ""; width: 40px; height: 40px; border-radius: 50%; background: #0a0a0a; }
   .ring-cell { text-align: center; }
   .ring-cell .rlabel { font-size: .75rem; color: #9ca3af; letter-spacing: .5px; }
   .ring-cell .rlabel::before { margin-right: .3rem; }
-  .ring-cell.cpu .rlabel::before { content: "◌"; color: #4ade80; }
-  .ring-cell.mem .rlabel::before { content: "▤"; color: #4ade80; }
-  .ring-cell.gpu .rlabel::before { content: "▦"; color: #4ade80; }
+  .ring-cell.cpu .rlabel::before { content: "◌"; color: #a3e635; }
+  .ring-cell.mem .rlabel::before { content: "▤"; color: #a3e635; }
+  .ring-cell.gpu .rlabel::before { content: "▦"; color: #a3e635; }
   .ring-cell .rv { font-size: .95rem; font-weight: 700; margin-top: .2rem; }
   .ring-cell .rv b { font-size: 1.1rem; }
   .ring-cell .rd { font-size: .7rem; color: #6b7280; margin-top: .05rem; }
   .heatmap { display: flex; flex-wrap: wrap; gap: 2px; margin-top: .4rem; }
   .heatmap i { width: 12px; height: 11px; border-radius: 2px; background: #1f2937; }
   .heat-scale { display: flex; align-items: center; gap: 5px; font-size: .7rem; color: #6b7280; margin-top: .4rem; }
-  .heat-scale .grad { width: 77px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #4ade80, #fbbf24, #f87171); }
+  .heat-scale .grad { width: 77px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #a3e635, #fbbf24, #f87171); }
   .sidechips { display: flex; flex-direction: column; gap: .4rem; align-items: stretch; }
   .chip { border: 1px solid #374151; border-radius: 6px; padding: .3rem .6rem; display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
   .chip .cl { font-size: .72rem; color: #9ca3af; letter-spacing: .3px; }
@@ -59,8 +59,24 @@
   #chart polyline { transition: opacity .6s ease; stroke-linejoin: round; stroke-linecap: round; }
   .tile .value, .metric .mvalue { transition: color .3s ease; }
   .cpu-c { background: #a3e635; } .mem-c { background: #c084fc; } .gpu-c { background: #38bdf8; }
-  .temp-cool { color: #4ade80; } .temp-warm { color: #fbbf24; } .temp-hot { color: #f87171; }
+  .temp-cool { color: #a3e635; } .temp-warm { color: #fbbf24; } .temp-hot { color: #f87171; }
   .err { color: #fca5a5; font-size: .8rem; }
+
+  /* Narrow screens: node cards reflow — name/heatmap full-width on top,
+     the three rings share a row, and the Temp/Power/Uptime chips become a
+     full-width horizontal strip below. Keep this block last so it wins
+     the cascade over the base rules above. */
+  @media (max-width: 720px) {
+    body { margin: .8rem; }
+    .noderow { grid-template-columns: repeat(3, 1fr); padding: .6rem; }
+    .noderow > :first-child { grid-column: 1 / -1; }
+    .sidechips { grid-column: 1 / -1; flex-direction: row; }
+    .sidechips .chip { flex: 1; }
+    .ring-cell .rlabel { font-size: .65rem; }
+    .ring { width: 40px; height: 40px; }
+    .ring::after { width: 33px; height: 33px; }
+    .noderow .name { font-size: .95rem; }
+  }
 </style>
 </head>
 <body>
@@ -106,7 +122,7 @@ const NODES = CLUSTERS.flatMap(c => c.nodes.map(n => {
   return { name: o.name, role: o.role || "", cluster: c.name, engine: c.engine };
 }));
 document.getElementById("cluster-name").textContent = CFG.title || "";
-const COLORS = ["#e879f9", "#38bdf8", "#4ade80", "#fbbf24", "#fb923c", "#f87171", "#a3e635", "#22d3ee"];
+const COLORS = ["#e879f9", "#38bdf8", "#a3e635", "#fbbf24", "#fb923c", "#f87171", "#4ade80", "#22d3ee"];
 const REFRESH_MS = 5000;           // datapoint cadence
 const MAXPTS = 61;                 // ~5 min of history
 const HIST = {};                   // node -> [util samples]
@@ -184,11 +200,11 @@ function fmtUptime(s) {
   return d ? `${d}d ${h}h` : `${h}h`;
 }
 function tempClass(t) { return t >= 70 ? "temp-hot" : t >= 55 ? "temp-warm" : "temp-cool"; }
-// Green → amber → red like the nvidia-smi heatmap scale.
+// Lime-green → amber → red like the nvidia-smi heatmap scale.
 function heatColor(p) {
   const x = Math.max(0, Math.min(100, p)) / 100;
-  if (x < 0.5) return `hsl(${145 - 62 * (x / 0.5)}, 62%, 55%)`;
-  return `hsl(${83 - 47 * ((x - 0.5) / 0.5)}, 62%, 55%)`;
+  const hue = x < 0.6 ? 82 - 37 * (x / 0.6) : 45 - 45 * ((x - 0.6) / 0.4);
+  return `hsl(${hue}, 62%, 55%)`;
 }
 function barEl(pct, cls) { return `<div class="bar"><div class="${cls}" style="width:${Math.max(1, Math.min(100, pct))}%"></div></div>`; }
 
@@ -280,7 +296,7 @@ function tiles(all) {
     const ov = document.getElementById(`ov-${c.name}`);
     if (ov) {
       ov.textContent = `${upc}/${c.nodes.length} up`;
-      ov.style.color = upc === c.nodes.length ? "#4ade80" : upc ? "#fbbf24" : "#f87171";
+      ov.style.color = upc === c.nodes.length ? "#a3e635" : upc ? "#fbbf24" : "#f87171";
     }
   });
 }
