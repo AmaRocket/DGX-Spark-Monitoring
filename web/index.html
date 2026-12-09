@@ -137,8 +137,8 @@ function buildSections() {
   for (const c of CLUSTERS) {
     const head = document.createElement("div");
     head.className = "cluster-head";
-    head.innerHTML = `<span class="tw">▼</span><span class="cname">${c.name}</span>` +
-      `<span class="engine">${c.engine || ""}</span>` +
+    head.innerHTML = `<span class="tw">▼</span><span class="cname">${esc(c.name)}</span>` +
+      `<span class="engine">${esc(c.engine || "")}</span>` +
       `<span class="pill" id="online-${c.name}">– online</span>`;
     head.onclick = () => {
       head.classList.toggle("collapsed");
@@ -165,7 +165,7 @@ function buildSections() {
       const el = document.createElement("div");
       el.className = "noderow";
       el.id = `row-${name}`;
-      el.innerHTML = `<div class="name">${name}</div><div class="model">waiting…</div>`;
+      el.innerHTML = `<div class="name">${esc(name)}</div><div class="model">waiting…</div>`;
       body.appendChild(el);
     });
   }
@@ -188,12 +188,17 @@ buildSections();
 function buildOverview() {
   const t = document.getElementById("cluster-tiles");
   t.innerHTML = CLUSTERS.map(c =>
-    `<div class="tile"><div class="label">${c.name.toUpperCase()}${c.engine ? " · " + c.engine.toUpperCase() : ""}</div>` +
+    `<div class="tile"><div class="label">${esc(c.name.toUpperCase())}${c.engine ? " · " + esc(c.engine.toUpperCase()) : ""}</div>` +
     `<div class="value" id="ov-${c.name}">–</div>` +
-    `<div class="detail" id="ovd-${c.name}">${c.nodes.map(n => typeof n === "string" ? n : n.name).join(" · ")}</div></div>`
+    `<div class="detail" id="ovd-${c.name}">${esc(c.nodes.map(n => typeof n === "string" ? n : n.name).join(" · "))}</div></div>`
   ).join("");
 }
 buildOverview();
+
+// Escape interpolated strings before they hit innerHTML: node names come from
+// config.js, but model ids and error text come from the network.
+const esc = (s) => String(s).replace(/[&<>"']/g,
+  (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 function fmtUptime(s) {
   const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600);
@@ -226,16 +231,18 @@ function drawChart() {
   });
   svg.innerHTML = grid + labels + lines;
   document.getElementById("legend").innerHTML =
-    visible.map((n, i) => `<span><span class="sw" style="background:${COLORS[NODES.indexOf(n) % COLORS.length]}"></span>${n.name}</span>`).join("")
+    visible.map((n, i) => `<span><span class="sw" style="background:${COLORS[NODES.indexOf(n) % COLORS.length]}"></span>${esc(n.name)}</span>`).join("")
     + (visible.length < NODES.length ? `<span style="color:#6b7280">${NODES.length - visible.length} hidden (collapsed)</span>` : "");
 }
 
 function render(data, error, node) {
   const el = document.getElementById(`row-${node.name}`);
   if (!el) return;
-  if (error) { el.innerHTML = `<div class="name">${node.name}</div><div class="err">${error}</div>`; return; }
+  if (error) { el.innerHTML = `<div class="name">${esc(node.name)}</div><div class="err">${esc(error)}</div>`; return; }
   const g = data.gpus[0] || {};
-  const memPct = 100 * (data.mem_total_gib - data.mem_available_gib) / data.mem_total_gib;
+  // Guard null mem counters: /proc/meminfo parsing can fail, don't let the row blow up.
+  const memUsed = data.mem_total_gib != null ? data.mem_total_gib - (data.mem_available_gib ?? 0) : null;
+  const memPct = memUsed != null ? 100 * memUsed / data.mem_total_gib : 0;
   // Role label: prefer config (head/worker); fall back to collector report.
   const role = node.role || (data.model.role === "worker" ? "worker" : "");
   const roleTxt = role ? role + " · " : "";
@@ -248,14 +255,14 @@ function render(data, error, node) {
   const vram = data.gpu_proc_mem_mib ? (data.gpu_proc_mem_mib / 1024).toFixed(0) + " GB" : "—";
   const cores = data.cpu_core_utils || [];
   el.innerHTML = `
-    <div><div class="name">${node.name}${role ? ` <span style="font-size:.66rem;color:#9ca3af">${role}</span>` : ""}
-      <span class="model ${data.model.healthy ? "up" : "down"}" style="margin-left:.4rem">${data.model.healthy ? "● " + modelTxt : "● model down"} · up ${fmtUptime(data.uptime_s)}</span></div>
+    <div><div class="name">${esc(node.name)}${role ? ` <span style="font-size:.66rem;color:#9ca3af">${esc(role)}</span>` : ""}
+      <span class="model ${data.model.healthy ? "up" : "down"}" style="margin-left:.4rem">${data.model.healthy ? "● " + esc(modelTxt) : "● model down"} · up ${fmtUptime(data.uptime_s)}</span></div>
       <div class="heatmap" title="per-core CPU utilization">${cores.map(c => `<i style="background:${heatColor(c)}"></i>`).join("")}</div>
       <div class="heat-scale"><span>0%</span><span class="grad"></span><span>100%</span></div></div>
     <div class="ring-cell cpu"><div class="rlabel">CPU</div><div class="ring" style="--pct:${data.cpu_util_pct}"></div>
       <div class="rv"><b>${data.cpu_util_pct}%</b> used</div><div class="rd">${data.cpu_cores} cores</div></div>
     <div class="ring-cell mem"><div class="rlabel">MEMORY</div><div class="ring" style="--pct:${memPct}"></div>
-      <div class="rv"><b>${(data.mem_total_gib - data.mem_available_gib).toFixed(0)} GB</b> used</div><div class="rd">of ${data.mem_total_gib.toFixed(0)} GB</div></div>
+      <div class="rv"><b>${memUsed != null ? memUsed.toFixed(0) + " GB" : "—"}</b> used</div><div class="rd">of ${data.mem_total_gib != null ? data.mem_total_gib.toFixed(0) + " GB" : "—"}</div></div>
     <div class="ring-cell gpu"><div class="rlabel">GPU</div><div class="ring" style="--pct:${g.util_pct || 0}"></div>
       <div class="rv"><b>${g.util_pct ?? 0}%</b> used</div><div class="rd">VRAM ${vram}</div></div>
     <div class="sidechips">
@@ -271,8 +278,8 @@ function tiles(all) {
   const avg = utils.length ? Math.round(utils.reduce((a, b) => a + b, 0) / utils.length) : 0;
   document.getElementById("t-gpu").textContent = `${avg}%`;
   document.getElementById("t-gpu-d").textContent = utils.length ? `avg · ${Math.min(...utils)}% min / ${Math.max(...utils)}% max` : "";
-  const memUsed = ok.reduce((a, d) => a + (d.mem_total_gib - d.mem_available_gib), 0);
-  const memTot = ok.reduce((a, d) => a + d.mem_total_gib, 0);
+  const memUsed = ok.reduce((a, d) => a + (d.mem_total_gib != null ? d.mem_total_gib - (d.mem_available_gib ?? 0) : 0), 0);
+  const memTot = ok.reduce((a, d) => a + (d.mem_total_gib || 0), 0);
   document.getElementById("t-mem").textContent = `${memUsed.toFixed(0)} GB`;
   document.getElementById("t-mem-d").textContent = `used of ${memTot.toFixed(0)} GB across all clusters`;
   const up = ok.filter(d => d.model.healthy).length;
@@ -306,7 +313,7 @@ async function refresh() {
   // GPU-sampling delay and stall the first paint.
   const all = await Promise.all(NODES.map(async (node) => {
     try {
-      const r = await fetch(`/api/${node.name}`);
+      const r = await fetch(`/api/${encodeURIComponent(node.name)}`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       HIST[node.name].push(d.gpus[0]?.util_pct || 0);
