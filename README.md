@@ -97,7 +97,9 @@ the cluster header.
 
 - Datapoints refresh every **1 s** (like `nvtop`'s default update
   interval); the trend chart keeps ~2 minutes of rolling history
-  (121 points).
+  (121 points). Collectors serve a cached snapshot that is rebuilt in the
+  background once per second, so replies stay fast while fresh metrics are
+  collected.
 - Node rows are styled like the nvidia-smi dashboard: **donut rings** for
   CPU / memory / GPU utilization, a **per-core CPU heatmap** (one
   lime-green→amber→red square per logical core, with a gradient scale), and

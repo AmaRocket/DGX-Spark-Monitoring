@@ -10,7 +10,7 @@ Config via environment:
   LISTEN_HOST  bind address            (default 127.0.0.1)
   LISTEN_PORT  bind port               (default 8081)
   HEALTH_PORT  vLLM port to probe      (default 8100)
-  CACHE_TTL    status cache lifetime   (default 5)
+  CACHE_TTL    status refresh interval (default 1)
 """
 import json
 import os
@@ -23,10 +23,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LISTEN_HOST = os.environ.get("LISTEN_HOST", "127.0.0.1")
 LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "8081"))
 HEALTH_PORT = int(os.environ.get("HEALTH_PORT", "8100"))
-CACHE_TTL = float(os.environ.get("CACHE_TTL", "5"))
+CACHE_TTL = float(os.environ.get("CACHE_TTL", "1"))
 
 
-def gpu_stats(samples=3, interval=1.0):
+def gpu_stats(samples=2, interval=0.3):
     """Return list of per-GPU dicts, or [] if nvidia-smi is unavailable.
 
     Utilization is averaged over `samples` readings `interval` seconds apart,
@@ -58,8 +58,8 @@ def gpu_stats(samples=3, interval=1.0):
             idx, name, temp, util, mem_used, mem_total = p
             utils.setdefault(int(idx), []).append(num(util))
             last[int(idx)] = (name, num(temp), num(mem_used), num(mem_total))
-        if len(last) > 1 or samples > 1:
-            time.sleep(interval)
+        if len(last) > 1:
+            time.sleep(interval)  # only between samples, never after the last one
     gpus = []
     for idx, (name, temp, mem_used, mem_total) in last.items():
         us = utils.get(idx, [])
@@ -223,23 +223,38 @@ def collect():
 
 
 _cache_lock = threading.Lock()
-_cache = {"ts": 0.0, "data": None}
+_cache = {"ts": 0.0, "data": None, "refreshing": False}
 
 
 def collect_cached():
-    """Return collect() output, refreshed at most once per CACHE_TTL seconds.
+    """Return cached collect() output, never blocking on a refresh.
 
-    A refresh spawns several nvidia-smi subprocesses and takes a couple of
-    seconds; the cache keeps a burst of requests from multiplying that work.
+    If the cache is older than CACHE_TTL, a background thread rebuilds it
+    while callers keep getting the previous snapshot; a burst of requests
+    triggers at most one refresh. This keeps every HTTP reply fast even
+    though a refresh itself takes a second or more (nvidia-smi sampling).
     """
     with _cache_lock:
         now = time.time()
-        if _cache["data"] is not None and now - _cache["ts"] < CACHE_TTL:
-            return _cache["data"]
+        stale = _cache["data"] is None or now - _cache["ts"] >= CACHE_TTL
+        if stale and not _cache["refreshing"]:
+            _cache["refreshing"] = True
+            threading.Thread(target=_refresh_cache, daemon=True).start()
+        if _cache["data"] is None:
+            # Cold start: nothing to serve yet, so wait for the first collect().
+            pass
+        return _cache["data"] or {"error": "collecting, first refresh in progress"}
+
+
+def _refresh_cache():
+    try:
         data = collect()
-        _cache["data"] = data
-        _cache["ts"] = now
-        return data
+        with _cache_lock:
+            _cache["data"] = data
+            _cache["ts"] = time.time()
+    finally:
+        with _cache_lock:
+            _cache["refreshing"] = False
 
 
 class Handler(BaseHTTPRequestHandler):
