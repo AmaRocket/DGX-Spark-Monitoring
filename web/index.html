@@ -53,6 +53,9 @@
   .heat-scale .grad { width: 77px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #a3e635, #fbbf24, #f87171); }
   .sidechips { display: flex; flex-direction: column; gap: .4rem; align-items: stretch; }
   .chip { border: 1px solid #374151; border-radius: 6px; padding: .3rem .6rem; display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+  .chip-btn { cursor: pointer; transition: border-color .2s ease, background .2s ease; }
+  .chip-btn:hover { border-color: #a3e635; }
+  .chip-btn.active { border-color: #a3e635; background: rgba(163, 230, 53, .08); }
   .chip .cl { font-size: .72rem; color: #9ca3af; letter-spacing: .3px; }
   .chip .cv { font-size: 1rem; font-weight: 700; }
   .noderow, .cluster-head { transition: opacity .4s ease; }
@@ -90,16 +93,16 @@
 </div>
 
 <div class="chartbox">
-  <div class="head"><span class="title">Trends <span class="pill">GPU Utilization (%)</span></span></div>
+  <div class="head"><span class="title">Trends <span class="pill" id="chart-label">GPU Utilization (%)</span></span></div>
   <div class="legend" id="legend"></div>
   <div style="display:flex">
-    <div style="display:flex; flex-direction:column; justify-content:space-between; font-size:.68rem; color:#6b7280; text-align:right; padding-right:6px">
+    <div id="ylabels" style="display:flex; flex-direction:column; justify-content:space-between; font-size:.68rem; color:#6b7280; text-align:right; padding-right:6px">
       <span>100%</span><span>50%</span><span>0%</span>
     </div>
     <div style="flex:1">
       <svg id="chart" viewBox="0 0 600 160" preserveAspectRatio="none" style="width:100%; height:170px; display:block"></svg>
       <div style="display:flex; justify-content:space-between; font-size:.68rem; color:#6b7280">
-        <span>2m ago</span><span>1m ago</span><span>now</span>
+        <span id="x-start">2m ago</span><span id="x-mid">1m ago</span><span>now</span>
       </div>
     </div>
   </div>
@@ -128,9 +131,20 @@ const esc = (s) => String(s).replace(/[&<>"']/g,
   (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const COLORS = ["#e879f9", "#38bdf8", "#a3e635", "#fbbf24", "#fb923c", "#f87171", "#4ade80", "#22d3ee"];
 const REFRESH_MS = 1000;           // datapoint cadence — 1 s like nvtop's default
-const MAXPTS = 121;                // ~2 min of rolling history at 1 sample/s
-const HIST = {};                   // node -> [util samples]
+const MAXPTS = 301;                // ~5 min of rolling history at 1 sample/s
+const HIST = {};                   // node -> [{gpu, temp, power, uptime} samples]
 NODES.forEach(n => HIST[n.name] = []);
+// Chart views. The default GPU view covers the last 2 min; clicking a
+// Temp/Power/Uptime chip on a node card switches the chart to that metric over
+// the last 5 min. Clicking the active chip again returns to the GPU view.
+const METRICS = {
+  gpu:    { win: 120, label: "GPU Utilization (%)", fmt: v => Math.round(v) + "%" },
+  temp:   { win: 300, label: "Temperature (°C)",    fmt: v => Math.round(v) + "°C" },
+  power:  { win: 300, label: "Power (W)",           fmt: v => v.toFixed(1) + "W" },
+  uptime: { win: 300, label: "Uptime",              fmt: v => fmtUptime(v) },
+};
+let view = "gpu";
+function toggleView(m) { view = (view === m) ? "gpu" : m; drawChart(); }
 const collapsed = new Set();       // cluster names currently collapsed
 try { JSON.parse(localStorage.getItem("cs-collapsed") || "[]").forEach(c => collapsed.add(c)); } catch (e) {}
 
@@ -215,23 +229,37 @@ function barEl(pct, cls) { return `<div class="bar"><div class="${cls}" style="w
 function drawChart() {
   const svg = document.getElementById("chart");
   const W = 600, H = 160;
+  const m = METRICS[view];
+  const win = m.win;
   let grid = `<line x1="0" y1="${H-1}" x2="${W}" y2="${H-1}" stroke="#374151"/>`
     + `<line x1="0" y1="1" x2="${W}" y2="1" stroke="#1f2937"/>`
     + `<line x1="0" y1="${H/2}" x2="${W}" y2="${H/2}" stroke="#1f2937"/>`;
-  let labels = "";
   let lines = "";
   const visible = NODES.filter(n => !collapsed.has(n.cluster));
+  // Auto-scale the y-axis to this metric's range across all visible nodes.
+  const vals = visible.flatMap(n => HIST[n.name].slice(-win).map(p => p[view]));
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (!isFinite(lo)) { lo = 0; hi = 1; }
+  if (hi - lo < 1e-9) { lo -= 1; hi += 1; }   // flat line → give it headroom
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const yOf = v => H - (v - lo) / (hi - lo) * (H - 4) - 2;
   visible.forEach((n, i) => {
-    const h = HIST[n.name].slice(-MAXPTS);
+    const h = HIST[n.name].slice(-win);
     if (h.length < 2) return;
     const pts = h.map((p, j) =>
-      `${(j / (MAXPTS - 1) * W).toFixed(1)},${(H - Math.min(100, p) / 100 * (H - 4) - 2).toFixed(1)}`).join(" ");
+      `${(j / (win - 1) * W).toFixed(1)},${yOf(p[view]).toFixed(1)}`).join(" ");
     lines += `<polyline points="${pts}" fill="none" stroke="${COLORS[NODES.indexOf(n) % COLORS.length]}" stroke-width="2" vector-effect="non-scaling-stroke" opacity="0.9"/>`;
   });
-  svg.innerHTML = grid + labels + lines;
+  svg.innerHTML = grid + lines;
   document.getElementById("legend").innerHTML =
     visible.map((n, i) => `<span><span class="sw" style="background:${COLORS[NODES.indexOf(n) % COLORS.length]}"></span>${esc(n.name)}</span>`).join("")
     + (visible.length < NODES.length ? `<span style="color:#6b7280">${NODES.length - visible.length} hidden (collapsed)</span>` : "");
+  document.getElementById("chart-label").textContent = m.label;
+  document.getElementById("ylabels").innerHTML =
+    `<span>${m.fmt(hi)}</span><span>${m.fmt((hi + lo) / 2)}</span><span>${m.fmt(lo)}</span>`;
+  const mins = win / 60;
+  document.getElementById("x-start").textContent = `${mins}m ago`;
+  document.getElementById("x-mid").textContent = `${mins / 2}m ago`;
 }
 
 function render(data, error, node) {
@@ -265,9 +293,9 @@ function render(data, error, node) {
     <div class="ring-cell gpu"><div class="rlabel">GPU</div><div class="ring" style="--pct:${g.util_pct || 0}"></div>
       <div class="rv"><b>${g.util_pct ?? 0}%</b> used</div><div class="rd">VRAM ${vram}</div></div>
     <div class="sidechips">
-      <div class="chip"><span class="cl">Temp</span><span class="cv ${tempClass(g.temp_c || 0)}">${g.temp_c ?? "—"}°C</span></div>
-      <div class="chip"><span class="cl">Power</span><span class="cv">${data.power_w != null ? data.power_w.toFixed(1) + "W" : "—"}</span></div>
-      <div class="chip"><span class="cl">Uptime</span><span class="cv">${fmtUptime(data.uptime_s)}</span></div>
+      <div class="chip chip-btn${view === "temp" ? " active" : ""}" data-metric="temp" title="Show 5-minute temperature trend"><span class="cl">Temp</span><span class="cv ${tempClass(g.temp_c || 0)}">${g.temp_c ?? "—"}°C</span></div>
+      <div class="chip chip-btn${view === "power" ? " active" : ""}" data-metric="power" title="Show 5-minute power trend"><span class="cl">Power</span><span class="cv">${data.power_w != null ? data.power_w.toFixed(1) + "W" : "—"}</span></div>
+      <div class="chip chip-btn${view === "uptime" ? " active" : ""}" data-metric="uptime" title="Show 5-minute uptime trend"><span class="cl">Uptime</span><span class="cv">${fmtUptime(data.uptime_s)}</span></div>
     </div>`;
 }
 
@@ -315,7 +343,12 @@ async function refresh() {
       const r = await fetch(`/api/${encodeURIComponent(node.name)}`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
-      HIST[node.name].push(d.gpus[0]?.util_pct || 0);
+      HIST[node.name].push({
+        gpu: d.gpus[0]?.util_pct || 0,
+        temp: d.gpus[0]?.temp_c || 0,
+        power: d.power_w || 0,
+        uptime: d.uptime_s || 0,
+      });
       if (HIST[node.name].length > MAXPTS) HIST[node.name].shift();
       render(d, null, node);
       return d;
@@ -331,6 +364,13 @@ async function refresh() {
 
 refresh();
 setInterval(refresh, REFRESH_MS);
+
+// Chip clicks are delegated to #rows (never rewritten itself), so the handler
+// survives render() replacing each node card's innerHTML every second.
+document.getElementById("rows").addEventListener("click", (e) => {
+  const chip = e.target.closest(".chip-btn");
+  if (chip) toggleView(chip.dataset.metric);
+});
 </script>
 </body>
 </html>
