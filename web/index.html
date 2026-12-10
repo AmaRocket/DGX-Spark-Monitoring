@@ -56,6 +56,8 @@
   .chip-btn { cursor: pointer; transition: border-color .2s ease, background .2s ease; }
   .chip-btn:hover { border-color: #a3e635; }
   .chip-btn.active { border-color: #a3e635; background: rgba(163, 230, 53, .08); }
+  .ring-cell.chip-btn { border-radius: 8px; padding: .2rem .4rem; margin: -.2rem -.4rem; }
+  .ring-cell.chip-btn:hover .rlabel, .ring-cell.chip-btn.active .rlabel { color: #a3e635; }
   .chip .cl { font-size: .72rem; color: #9ca3af; letter-spacing: .3px; }
   .chip .cv { font-size: 1rem; font-weight: 700; }
   .noderow, .cluster-head { transition: opacity .4s ease; }
@@ -139,6 +141,8 @@ NODES.forEach(n => HIST[n.name] = []);
 // the last 5 min. Clicking the active chip again returns to the GPU view.
 const METRICS = {
   gpu:    { win: 120, label: "GPU Utilization (%)", fmt: v => Math.round(v) + "%" },
+  cpu:    { win: 300, label: "CPU Utilization (%)", fmt: v => Math.round(v) + "%" },
+  mem:    { win: 300, label: "Memory Used (%)",     fmt: v => Math.round(v) + "%" },
   temp:   { win: 300, label: "Temperature (°C)",    fmt: v => Math.round(v) + "°C" },
   power:  { win: 300, label: "Power (W)",           fmt: v => v.toFixed(1) + "W" },
   uptime: { win: 300, label: "Uptime",              fmt: v => fmtUptime(v) },
@@ -286,11 +290,11 @@ function render(data, error, node) {
       <span class="model ${data.model.healthy ? "up" : "down"}" style="margin-left:.4rem">${data.model.healthy ? "● " + esc(modelTxt) : "● model down"} · up ${fmtUptime(data.uptime_s)}</span></div>
       <div class="heatmap" title="per-core CPU utilization">${cores.map(c => `<i style="background:${heatColor(c)}"></i>`).join("")}</div>
       <div class="heat-scale"><span>0%</span><span class="grad"></span><span>100%</span></div></div>
-    <div class="ring-cell cpu"><div class="rlabel">CPU</div><div class="ring" style="--pct:${data.cpu_util_pct}"></div>
+    <div class="ring-cell chip-btn${view === "cpu" ? " active" : ""}" data-metric="cpu" title="Show 5-minute CPU trend"><div class="rlabel">CPU</div><div class="ring" style="--pct:${data.cpu_util_pct}"></div>
       <div class="rv"><b>${data.cpu_util_pct}%</b> used</div><div class="rd">${data.cpu_cores} cores</div></div>
-    <div class="ring-cell mem"><div class="rlabel">MEMORY</div><div class="ring" style="--pct:${memPct}"></div>
+    <div class="ring-cell chip-btn${view === "mem" ? " active" : ""}" data-metric="mem" title="Show 5-minute memory trend"><div class="rlabel">MEMORY</div><div class="ring" style="--pct:${memPct}"></div>
       <div class="rv"><b>${memUsed != null ? memUsed.toFixed(0) + " GB" : "—"}</b> used</div><div class="rd">of ${data.mem_total_gib != null ? data.mem_total_gib.toFixed(0) + " GB" : "—"}</div></div>
-    <div class="ring-cell gpu"><div class="rlabel">GPU</div><div class="ring" style="--pct:${g.util_pct || 0}"></div>
+    <div class="ring-cell chip-btn${view === "gpu" ? " active" : ""}" data-metric="gpu" title="Show GPU utilization trend"><div class="rlabel">GPU</div><div class="ring" style="--pct:${g.util_pct || 0}"></div>
       <div class="rv"><b>${g.util_pct ?? 0}%</b> used</div><div class="rd">VRAM ${vram}</div></div>
     <div class="sidechips">
       <div class="chip chip-btn${view === "temp" ? " active" : ""}" data-metric="temp" title="Show 5-minute temperature trend"><span class="cl">Temp</span><span class="cv ${tempClass(g.temp_c || 0)}">${g.temp_c ?? "—"}°C</span></div>
@@ -345,6 +349,8 @@ async function refresh() {
       const d = await r.json();
       HIST[node.name].push({
         gpu: d.gpus[0]?.util_pct || 0,
+        cpu: d.cpu_util_pct || 0,
+        mem: d.mem_total_gib ? 100 * (d.mem_total_gib - (d.mem_available_gib ?? 0)) / d.mem_total_gib : 0,
         temp: d.gpus[0]?.temp_c || 0,
         power: d.power_w || 0,
         uptime: d.uptime_s || 0,
