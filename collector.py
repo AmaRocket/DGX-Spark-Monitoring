@@ -67,7 +67,7 @@ def gpu_stats(samples=2, interval=0.3):
             "index": idx,
             "name": name,
             "temp_c": temp,
-            "util_pct": round(sum(us) / len(us), 1) if us else 0.0,
+            "util_pct": round(min(100.0, sum(us) / len(us)), 1) if us else 0.0,
             "mem_used_mib": mem_used,
             "mem_total_mib": mem_total,
         })

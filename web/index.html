@@ -221,6 +221,15 @@ function fmtUptime(s) {
   const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600);
   return d ? `${d}d ${h}h` : `${h}h`;
 }
+// GB10 unified memory: the model's VRAM reservation comes out of the same
+// physical pool as system RAM and is not reclaimable, so MemAvailable already
+// counts it as used. Subtract it back out — otherwise an idle box with a
+// loaded model reads ~80% memory. GPU VRAM is shown separately in its own cell.
+function sysMemUsed(d) {
+  if (d.mem_total_gib == null) return null;
+  const vram = (d.gpus[0]?.mem_used_mib || 0) / 1024;   // nvidia-smi reports MiB
+  return Math.max(0, d.mem_total_gib - (d.mem_available_gib ?? 0) - vram);
+}
 function tempClass(t) { return t >= 70 ? "temp-hot" : t >= 55 ? "temp-warm" : "temp-cool"; }
 // Lime-green → amber → red like the nvidia-smi heatmap scale.
 function heatColor(p) {
@@ -240,12 +249,19 @@ function drawChart() {
     + `<line x1="0" y1="${H/2}" x2="${W}" y2="${H/2}" stroke="#1f2937"/>`;
   let lines = "";
   const visible = NODES.filter(n => !collapsed.has(n.cluster));
-  // Auto-scale the y-axis to this metric's range across all visible nodes.
+  // Percent metrics use a fixed 0–100 axis so a flat 0% line stays pinned to
+  // the floor instead of floating mid-chart; everything else auto-scales to
+  // the metric's range across all visible nodes (never below zero).
   const vals = visible.flatMap(n => HIST[n.name].slice(-win).map(p => p[view]));
-  let lo = Math.min(...vals), hi = Math.max(...vals);
-  if (!isFinite(lo)) { lo = 0; hi = 1; }
-  if (hi - lo < 1e-9) { lo -= 1; hi += 1; }   // flat line → give it headroom
-  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  let lo, hi;
+  if (view === "gpu" || view === "cpu" || view === "mem") { lo = 0; hi = 100; }
+  else {
+    lo = Math.min(...vals); hi = Math.max(...vals);
+    if (!isFinite(lo)) { lo = 0; hi = 1; }
+    if (hi - lo < 1e-9) { const p = Math.max(1, Math.abs(hi) * 0.05); lo -= p; hi += p; }
+    else { const pad = (hi - lo) * 0.08; lo -= pad; hi += pad; }
+    lo = Math.max(0, lo);
+  }
   const yOf = v => H - (v - lo) / (hi - lo) * (H - 4) - 2;
   visible.forEach((n, i) => {
     const h = HIST[n.name].slice(-win);
@@ -272,8 +288,8 @@ function render(data, error, node) {
   if (error) { el.innerHTML = `<div class="name">${esc(node.name)}</div><div class="err">${esc(error)}</div>`; return; }
   const g = data.gpus[0] || {};
   // Guard null mem counters: /proc/meminfo parsing can fail, don't let the row blow up.
-  const memUsed = data.mem_total_gib != null ? data.mem_total_gib - (data.mem_available_gib ?? 0) : null;
-  const memPct = memUsed != null ? 100 * memUsed / data.mem_total_gib : 0;
+  const memUsed = sysMemUsed(data);
+  const memPct = memUsed != null && data.mem_total_gib ? 100 * memUsed / data.mem_total_gib : 0;
   // Role label: prefer config (head/worker); fall back to collector report.
   const role = node.role || (data.model.role === "worker" ? "worker" : "");
   const roleTxt = role ? role + " · " : "";
@@ -293,9 +309,9 @@ function render(data, error, node) {
     <div class="ring-cell chip-btn${view === "cpu" ? " active" : ""}" data-metric="cpu" title="Show 5-minute CPU trend"><div class="rlabel">CPU</div><div class="ring" style="--pct:${data.cpu_util_pct}"></div>
       <div class="rv"><b>${data.cpu_util_pct}%</b> used</div><div class="rd">${data.cpu_cores} cores</div></div>
     <div class="ring-cell chip-btn${view === "mem" ? " active" : ""}" data-metric="mem" title="Show 5-minute memory trend"><div class="rlabel">MEMORY</div><div class="ring" style="--pct:${memPct}"></div>
-      <div class="rv"><b>${memUsed != null ? memUsed.toFixed(0) + " GB" : "—"}</b> used</div><div class="rd">of ${data.mem_total_gib != null ? data.mem_total_gib.toFixed(0) + " GB" : "—"}</div></div>
-    <div class="ring-cell chip-btn${view === "gpu" ? " active" : ""}" data-metric="gpu" title="Show GPU utilization trend"><div class="rlabel">GPU</div><div class="ring" style="--pct:${g.util_pct || 0}"></div>
-      <div class="rv"><b>${g.util_pct ?? 0}%</b> used</div><div class="rd">VRAM ${vram}</div></div>
+      <div class="rv"><b>${memUsed != null ? memUsed.toFixed(0) + " GB" : "—"}</b> used</div><div class="rd">of ${data.mem_total_gib != null ? data.mem_total_gib.toFixed(0) + " GB" : "—"} · excl. VRAM</div></div>
+    <div class="ring-cell chip-btn${view === "gpu" ? " active" : ""}" data-metric="gpu" title="Show GPU utilization trend"><div class="rlabel">GPU</div><div class="ring" style="--pct:${Math.min(100, g.util_pct || 0)}"></div>
+      <div class="rv"><b>${Math.min(100, g.util_pct ?? 0)}%</b> used</div><div class="rd">VRAM ${vram}</div></div>
     <div class="sidechips">
       <div class="chip chip-btn${view === "temp" ? " active" : ""}" data-metric="temp" title="Show 5-minute temperature trend"><span class="cl">Temp</span><span class="cv ${tempClass(g.temp_c || 0)}">${g.temp_c ?? "—"}°C</span></div>
       <div class="chip chip-btn${view === "power" ? " active" : ""}" data-metric="power" title="Show 5-minute power trend"><span class="cl">Power</span><span class="cv">${data.power_w != null ? data.power_w.toFixed(1) + "W" : "—"}</span></div>
@@ -309,7 +325,7 @@ function tiles(all) {
   const avg = utils.length ? Math.round(utils.reduce((a, b) => a + b, 0) / utils.length) : 0;
   document.getElementById("t-gpu").textContent = `${avg}%`;
   document.getElementById("t-gpu-d").textContent = utils.length ? `avg · ${Math.min(...utils)}% min / ${Math.max(...utils)}% max` : "";
-  const memUsed = ok.reduce((a, d) => a + (d.mem_total_gib != null ? d.mem_total_gib - (d.mem_available_gib ?? 0) : 0), 0);
+  const memUsed = ok.reduce((a, d) => a + (sysMemUsed(d) || 0), 0);
   const memTot = ok.reduce((a, d) => a + (d.mem_total_gib || 0), 0);
   document.getElementById("t-mem").textContent = `${memUsed.toFixed(0)} GB`;
   document.getElementById("t-mem-d").textContent = `used of ${memTot.toFixed(0)} GB across all clusters`;
@@ -348,9 +364,9 @@ async function refresh() {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       HIST[node.name].push({
-        gpu: d.gpus[0]?.util_pct || 0,
+        gpu: Math.min(100, d.gpus[0]?.util_pct || 0),
         cpu: d.cpu_util_pct || 0,
-        mem: d.mem_total_gib ? 100 * (d.mem_total_gib - (d.mem_available_gib ?? 0)) / d.mem_total_gib : 0,
+        mem: d.mem_total_gib ? 100 * (sysMemUsed(d) || 0) / d.mem_total_gib : 0,
         temp: d.gpus[0]?.temp_c || 0,
         power: d.power_w || 0,
         uptime: d.uptime_s || 0,
