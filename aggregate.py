@@ -369,7 +369,7 @@ def main():
     threading.Thread(target=refresh_loop, daemon=True).start()
     print(f"cluster aggregator on 0.0.0.0:{LISTEN_PORT} — dashboard at "
           f"http://<this-host>:{LISTEN_PORT}/")
-    ThreadingHTTPServer(("0.0.0.0", LISTEN_PORT), Handler).serve_forever()
+    ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler).serve_forever()
 
 
 if __name__ == "__main__":
