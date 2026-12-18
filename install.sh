@@ -53,6 +53,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+User=${SSH_USER}
 ExecStart=/usr/bin/python3 /opt/cluster-status/aggregate.py
 Environment=LISTEN_PORT=${AGG_PORT}
 Environment=SSH_USER=${SSH_USER}
