@@ -189,7 +189,7 @@ def ssh_collect(node):
            "-o", "ControlMaster=auto",
            "-o", "ControlPersist=300",
            "-o", "ControlPath=" + os.path.expanduser("~/.ssh/cluster-status-%C"),
-           target, f"env HEALTH_PORT={API_PORT} python3 -"]
+           target, f"env HEALTH_PORT={API_PORT} COLLECTOR_SERVER=0 python3 -"]
     r = subprocess.run(cmd, input=REMOTE_PAYLOAD, capture_output=True,
                        text=True, timeout=25)
     if r.returncode != 0:

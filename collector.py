@@ -277,5 +277,8 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and os.environ.get("COLLECTOR_SERVER", "1") != "0":
+    # COLLECTOR_SERVER=0 lets aggregate.py reuse this file as a one-shot
+    # remote probe (piped to `python3 -`, where __name__ is still
+    # "__main__") without starting the HTTP server.
     ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler).serve_forever()
