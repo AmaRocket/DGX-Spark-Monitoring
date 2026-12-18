@@ -1,20 +1,81 @@
 # Cluster Status Dashboard
 ![img.png](img.png)
-A dependency-free status dashboard for small GPU clusters: a per-node Python
-metrics collector, a static HTML/JS dashboard, and the nginx/systemd glue to
-serve them. No frameworks, no build step, no external services.
+A dependency-free status dashboard for small GPU clusters. Install it on the
+head node with one command and it discovers every node in the cluster, scrapes
+their metrics over SSH, and serves a live dashboard — no per-node install, no
+nginx, no config file editing.
+
+## Quick start (automated)
+
+On the head node:
+
+```bash
+git clone <this-repo> && cd <this-repo>
+sudo ./install.sh --head
+```
+
+That's it. The aggregator auto-discovers the cluster's nodes (Slurm →
+tailscale → local /24 sweep), SSHes to each one, and serves the dashboard at
+`http://<head-node>:8080/`. Worker nodes need nothing but SSH access
+(key-based, from the head) and `python3`.
+
+To pin the node list instead of auto-discovering, put one host per line in a
+`nodes.txt` next to `install.sh` (see `nodes.txt.example`, `user@host` allowed)
+or set `NODES="spark-3 spark-4 spark-1 spark-2"`.
+
+Environment overrides for `--head` mode:
+
+| Var | Meaning | Default |
+|---|---|---|
+| `HEAD_PORT` | dashboard/API port | `8080` |
+| `SSH_USER` | user for SSH to workers | current user |
+| `API_PORT` | inference API port probed on each node | `8000` |
+| `NODES` | explicit node list (disables discovery) | — |
+| `VLLM_API_KEY` | sent to `/v1/models` if your server needs auth | — |
 
 ## Components
 
 | File | Purpose | Runs on |
 |---|---|---|
-| `collector.py` | Per-node HTTP collector serving a JSON status doc (GPU temp/util/mem, CPU, load, uptime, model health) | Every node |
-| `install.sh` | Idempotent installer: deploys the collector, writes the systemd unit, prints the nginx snippet | Every node |
-| `web/index.html` | Single-page dashboard (tiles, trend chart, per-node rows) | Funnel node |
-| `web/config.js` | Cluster-specific dashboard config (cluster name, node list) — gitignored | Funnel node |
-| `systemd/`, `nginx/` | Reference templates | — |
+| `aggregate.py` | Head-node aggregator: node discovery, SSH scraping, serves dashboard + JSON API | Head node |
+| `collector.py` | Metric collection logic. Runs in-process on the head and is piped over SSH (`python3 - < collector.py`) as the remote probe — one source of truth for both paths | Head (and transiently on workers) |
+| `install.sh` | `--head`: automated one-node install. Without flags: legacy per-node collector install | Head / every node |
+| `web/index.html` | Single-page dashboard (tiles, trend chart, per-node rows) | Served by the aggregator |
+| `nodes.txt.example` | Optional explicit node list template | Head node |
+| `systemd/`, `nginx/` | Reference templates for the legacy per-node setup | — |
 
-## Configuration
+## How the automation works
+
+- **Discovery** — the aggregator tries, in order: an explicit `NODES` list or
+  `nodes.txt`; Slurm (`sinfo`) when a scheduler is present; tailscale peers;
+  finally a port-22 sweep of the local /24 (best effort). The head node itself
+  is always included and collected in-process. Discovery re-runs every
+  5 minutes, so new nodes appear without a restart (refresh the browser page
+  to see them).
+- **Scraping** — every second, the aggregator runs `collector.py` on each node
+  by piping it to the remote `python3` over SSH (persistent ControlMaster
+  connections keep this cheap). Each node returns the same JSON doc the
+  per-node collector serves: GPU temp/util/mem, power, CPU + per-core
+  utilization, load, uptime, and inference model health (vLLM/SGLang).
+- **Roles** — the node whose OpenAI-compatible API answers on `API_PORT` is
+  labelled `head`; nodes running a vLLM/SGLang compute process are labelled
+  `worker`. The dashboard's `config.js` is generated from this on the fly —
+  there is nothing to hand-edit.
+- **Serving** — one port serves everything: `/` the dashboard, `/config.js`
+  the generated config, `/api/<node>` per-node JSON, `/api/nodes` the whole
+  cluster. To publish externally (e.g. a tailscale funnel), just route `/` and
+  `/api` to the aggregator — no nginx needed.
+
+
+
+## Legacy per-node deployment
+
+The automated head-node aggregator above is the recommended path. The
+components below describe the original per-node setup (a collector daemon on
+every node plus nginx routing), which still works and gives you per-node
+nginx locations instead of a single aggregator port.
+
+### Configuration
 
 Everything cluster-specific lives outside the code:
 

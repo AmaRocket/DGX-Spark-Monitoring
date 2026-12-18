@@ -1,0 +1,9 @@
+# Optional explicit node list for aggregate.py (copy to nodes.txt next to it).
+# One host per line. "user@host" overrides the SSH user for that node.
+# Lines starting with # are comments. Order here is the display order;
+# the head (API) node is moved to the front automatically.
+# Leave nodes.txt absent to use auto-discovery (Slurm → tailscale → /24 sweep).
+#
+# spark-3
+# spark-4
+# ubuntu@10.0.0.12

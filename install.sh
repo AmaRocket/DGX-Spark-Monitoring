@@ -1,9 +1,22 @@
 #!/usr/bin/env bash
-# Idempotent installer for the cluster-status dashboard collector.
-# Reusable on any node of any cluster:
+# Idempotent installer for the cluster-status dashboard.
+#
+# Head-node mode (recommended — fully automated, no per-node install):
+#   sudo ./install.sh --head
+# Deploys the SSH-scraping aggregator, which auto-discovers nodes and serves
+# the dashboard + API from a single port. Workers need nothing but SSH access
+# and python3.
+#
+# Per-node collector mode (legacy / fine-grained):
 #   sudo NODE_NAME=node-2 HEALTH_PORT=8100 LISTEN_HOST=$(hostname -I | awk '{print $1}') ./install.sh
 #
-# Env:
+# Env (head mode):
+#   HEAD_PORT    aggregator/dashboard port     (default 8080)
+#   SSH_USER     user for ssh to workers       (default: current user)
+#   API_PORT     inference API port to probe   (default 8000)
+#   NODES        explicit node list, else auto-discovery (Slurm → tailscale
+#                → /24 sweep) or a nodes.txt file next to install.sh
+# Env (per-node mode):
 #   NODE_NAME    hostname used in nginx snippet (default: hostname -s)
 #   HEALTH_PORT  inference server port to probe (default 8000)
 #   LISTEN_HOST  collector bind address        (default 127.0.0.1)
@@ -19,6 +32,51 @@ LISTEN_PORT="${LISTEN_PORT:-8081}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo"; exit 1; }
+
+# ---- head-node mode: SSH-scraping aggregator, zero worker install ----------
+if [ "${1:-}" = "--head" ]; then
+    AGG_PORT="${HEAD_PORT:-8080}"
+    SSH_USER="${SSH_USER:-$(logname 2>/dev/null || echo "$SUDO_USER")}"
+    API_PORT="${API_PORT:-8000}"
+
+    mkdir -p /opt/cluster-status/web
+    install -m 755 "$HERE/aggregate.py" /opt/cluster-status/aggregate.py
+    install -m 755 "$HERE/collector.py" /opt/cluster-status/collector.py
+    [ -f "$HERE/web/index.html" ] && install -m 644 "$HERE/web/index.html" /opt/cluster-status/web/index.html
+    # Optional explicit node list: one host per line, user@host allowed.
+    [ -f "$HERE/nodes.txt" ] && install -m 644 "$HERE/nodes.txt" /opt/cluster-status/nodes.txt
+
+    cat > /etc/systemd/system/cluster-status-aggregator.service <<EOF
+[Unit]
+Description=Cluster status aggregator (head-node SSH scraper)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/cluster-status/aggregate.py
+Environment=LISTEN_PORT=${AGG_PORT}
+Environment=SSH_USER=${SSH_USER}
+Environment=API_PORT=${API_PORT}
+Environment=NODES=${NODES:-}
+EnvironmentFile=-${ENV_FILE}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable --now cluster-status-aggregator.service
+    systemctl restart cluster-status-aggregator.service
+
+    echo "aggregator running on 0.0.0.0:${AGG_PORT}"
+    echo "dashboard: http://$(hostname -s):${AGG_PORT}/"
+    echo "nodes are auto-discovered (Slurm -> tailscale -> /24 sweep),"
+    echo "or set NODES / provide /opt/cluster-status/nodes.txt to pin the list."
+    echo "To publish externally (e.g. tailscale funnel), route / and /api to"
+    echo "http://127.0.0.1:${AGG_PORT} — nginx is not required."
+    exit 0
+fi
 
 # 1. Copy assets if run from a staging copy elsewhere.
 # The web assets are only needed on the funnel (dashboard) node; installer
