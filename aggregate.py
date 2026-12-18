@@ -320,9 +320,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
         try:
-            if path in ("/", "/index.html", "/status/"):
+            # Also serve under /status/ so a funnel/proxy mounting that path
+            # works with the dashboard's relative <script src="config.js">.
+            if path in ("/", "/index.html", "/status", "/status/",
+                        "/status/index.html"):
                 self._send(200, index_html(), "text/html; charset=utf-8")
-            elif path == "/config.js":
+            elif path in ("/config.js", "/status/config.js"):
                 self._send(200, config_js(), "application/javascript")
             elif path == "/api/nodes":
                 with _cache_lock:
