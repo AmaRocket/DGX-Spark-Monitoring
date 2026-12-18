@@ -21,17 +21,30 @@ tailscale → local /24 sweep), SSHes to each one, and serves the dashboard at
 
 To pin the node list instead of auto-discovering, put one host per line in a
 `nodes.txt` next to `install.sh` (see `nodes.txt.example`, `user@host` allowed)
-or set `NODES="spark-3 spark-4 spark-1 spark-2"`.
+or set `NODES="node-1 node-2 node-3"`.
 
 Environment overrides for `--head` mode:
 
 | Var | Meaning | Default |
 |---|---|---|
 | `HEAD_PORT` | dashboard/API port | `8080` |
+| `LISTEN_HOST` | bind address | `127.0.0.1` |
 | `SSH_USER` | user for SSH to workers | current user |
 | `API_PORT` | inference API port probed on each node | `8000` |
 | `NODES` | explicit node list (disables discovery) | — |
+| `CLUSTER_NAME` | dashboard title / cluster name | head node's hostname |
 | `VLLM_API_KEY` | sent to `/v1/models` if your server needs auth | — |
+
+The aggregator binds to **localhost only** by default — it is not reachable
+from the LAN or tailnet directly. The intended public surface is a reverse
+proxy in front of it (e.g. a Tailscale funnel):
+
+```bash
+sudo tailscale funnel --bg --https=443 --set-path=/status http://127.0.0.1:8080/status
+sudo tailscale funnel --bg --https=443 --set-path=/api http://127.0.0.1:8080/api
+```
+
+Set `LISTEN_HOST=0.0.0.0` instead if you want it reachable without a proxy.
 
 ## Components
 
@@ -63,10 +76,42 @@ Environment overrides for `--head` mode:
   there is nothing to hand-edit.
 - **Serving** — one port serves everything: `/` the dashboard, `/config.js`
   the generated config, `/api/<node>` per-node JSON, `/api/nodes` the whole
-  cluster. To publish externally (e.g. a tailscale funnel), just route `/` and
-  `/api` to the aggregator — no nginx needed.
+  cluster. To publish externally, route `/` and `/api` (or `/status` and
+  `/api`) to the aggregator — no nginx needed.
 
+To add a node: get SSH working from the head to it, then either let
+auto-discovery find it or add one line to `nodes.txt` and run
+`sudo ./install.sh --head` again. Refresh the browser to see it.
 
+## Reference deployment
+
+A 4-node DGX Spark cluster running GLM-5.3-Flash on a switchless ring
+(vLLM TP=RING4):
+
+- **spark-3** — head (rank 0), serves the OpenAI-compatible API on **:8002**
+- **spark-1** — dashboard host; **spark-2, spark-4** — ring workers
+
+Deployed on spark-1 with:
+
+```bash
+sudo API_PORT=8002 ./install.sh --head
+```
+
+- The aggregator runs as systemd `cluster-status-aggregator.service` as the
+  `localadmin` user (it must be the user whose SSH keys reach the workers) and
+  binds `127.0.0.1:8080`. Workers are reached over their direct LAN IPs,
+  pinned in `~/.ssh/config` on spark-1 — the tailnet path would work too, but
+  Tailscale SSH requires an interactive browser check, which breaks
+  non-interactive scraping.
+- The node list is pinned in `/opt/cluster-status/nodes.txt` (spark-1 …
+  spark-4); the head is detected automatically by probing `:8002` on every
+  node and sorted first on the dashboard.
+- `VLLM_API_KEY` lives in `/etc/cluster-status/collector.env` (chmod 600) on
+  spark-1; the aggregator loads it via `EnvironmentFile` and forwards it to
+  the remote probes so `/v1/models` returns the served model id. Workers need
+  no key — they are classified via the vLLM GPU compute process.
+- Public surface: a Tailscale funnel on spark-1 mounting `/status` and `/api`
+  → `http://127.0.0.1:8080` (see the Quick start for the exact commands).
 
 ## Legacy per-node deployment
 
@@ -90,7 +135,7 @@ Everything cluster-specific lives outside the code:
 - **Ports/hostname** are env vars to `install.sh`:
   `NODE_NAME`, `HEALTH_PORT`, `LISTEN_HOST`, `LISTEN_PORT`, `ENV_FILE`.
 
-## Deploy
+### Deploy
 
 On each node:
 
@@ -111,72 +156,6 @@ publishes the dashboard, one `location /api/<node>` per node.
 
 The dashboard is served at `https://<funnel-host>/status/`.
 
-## Production deployment notes
-
-The reference deployment monitors one 4-node DGX Spark cluster running
-GLM-5.3-Flash on a switchless ring (vLLM TP=RING4):
-
-- **spark-3** — head (rank 0), serves the OpenAI-compatible API on **:8002**
-- **spark-4, spark-1, spark-2** — ring workers (vLLM compute processes, no local API)
-
-The dashboard is served from spark-1: an nginx router on `127.0.0.1:8090`
-serves the static dashboard and proxies `/api/<node>` to each collector
-(spark-1's own collector binds `127.0.0.1:8082`; the other three bind their
-tailscale IP on `:8081`). The public surface is a Tailscale funnel mounting
-`/status` and `/api` onto that router.
-
-| Node | Role | Collector bind | Port | HEALTH_PORT |
-|---|---|---|---|---|
-| spark-1 | dashboard host + worker | 127.0.0.1 | 8082 | 8002 |
-| spark-2 | worker | <tailscale-ip> | 8081 | 8002 |
-| spark-3 | head (API) | <tailscale-ip> | 8081 | 8002 |
-| spark-4 | worker | <tailscale-ip> | 8081 | 8002 |
-
-- All collectors probe the ring engine on **:8002** (`HEALTH_PORT` in the
-  systemd unit). The spark-3 unit loads `VLLM_API_KEY` from
-  `/etc/cluster-status/collector.env` so `/v1/models` returns the served model
-  id; worker nodes need no key — they are classified via the vLLM GPU compute
-  process.
-- Funnel config on spark-1 (`sudo tailscale funnel status`): exactly two
-  mounts, `/api` and `/status`, both → `http://127.0.0.1:8090`. Path mounts
-  need `--set-path`; a bare target replaces the whole config:
-
-  ```bash
-  sudo tailscale funnel --bg --https=443 --set-path=/api http://127.0.0.1:8090/api
-  sudo tailscale funnel --bg --https=443 --set-path=/status http://127.0.0.1:8090/status
-  ```
-
-- Dashboard node list: a single cluster (`RATAMAHATA`, engine vLLM) in
-  `/var/www/cluster-status/config.js` on spark-1 — spark-3 (head), then
-  spark-4, spark-1, spark-2 in ring/rank order.
-
-The collector auto-detects the inference engine (vLLM or SGLang) from the GPU
-compute process on worker nodes; the engine label in `config.js` is used for
-the cluster header.
-
-### Dashboard behavior
-
-- Datapoints refresh every **1 s** (like `nvtop`'s default update
-  interval); the trend chart keeps ~5 minutes of rolling history
-  (301 points). It shows GPU utilization over the last 2 minutes by
-  default; clicking the **Temp / Power / Uptime** chip on any node card
-  switches the chart to that metric over the last 5 minutes (click the
-  active chip again to return to GPU). Collectors serve a cached snapshot
-  that is rebuilt in the background once per second, so replies stay fast
-  while fresh metrics are collected.
-- Node rows are styled like the nvidia-smi dashboard: **donut rings** for
-  CPU / memory / GPU utilization, a **per-core CPU heatmap** (one
-  lime-green→amber→red square per logical core, with a gradient scale), and
-  Device Temp / Power / Uptime chips on the right. Rows are fluid: on narrow
-  (phone) screens the chips and rings reflow under the node name instead of
-  overflowing the card.
-- Cluster headers are **clickable** to collapse/expand their node rows.
-  Collapsed clusters are also removed from the trend chart and legend (a
-  "N hidden" note appears instead). Collapse state is remembered per browser
-  via `localStorage`.
-- A cluster overview tile strip at the top stays visible even when a cluster
-  section is collapsed.
-
 To add a node: run `install.sh` on it (bind to its tailnet IP), then add a
 matching `location /api/<node>` block to the nginx router on the dashboard
 host and list the node in its cluster in `config.js`. To add a whole new
@@ -185,7 +164,16 @@ code changes needed.
 
 ## API
 
-Each collector answers `GET /` on `LISTEN_HOST:LISTEN_PORT` with a JSON doc:
+The aggregator answers:
+
+| Endpoint | Returns |
+|---|---|
+| `GET /` | the dashboard |
+| `GET /config.js` | dashboard config generated from discovery |
+| `GET /api/nodes` | `{"cluster": ..., "nodes": {name: doc}}` for the whole cluster |
+| `GET /api/<node>` | one node's status doc (502 with an error doc if the node is unreachable) |
+
+Each node doc has the same shape whether collected in-process or over SSH:
 
 ```json
 {
@@ -200,6 +188,31 @@ Each collector answers `GET /` on `LISTEN_HOST:LISTEN_PORT` with a JSON doc:
 }
 ```
 
+`model.role` is `"api"` when that node's inference API answers on `API_PORT`
+(head) and `"worker"` when only a vLLM/SGLang compute process is detected.
 `cpu_core_utils` is the per-core CPU utilization (%) measured over a short
-`/proc/stat` delta on each request (one entry per logical core); the dashboard
-renders it as the CPU heatmap.
+`/proc/stat` delta (one entry per logical core); the dashboard renders it as
+the CPU heatmap.
+
+## Dashboard behavior
+
+- Datapoints refresh every **1 s** (like `nvtop`'s default update
+  interval); the trend chart keeps ~5 minutes of rolling history
+  (301 points). It shows GPU utilization over the last 2 minutes by
+  default; clicking the **Temp / Power / Uptime** chip on any node card
+  switches the chart to that metric over the last 5 minutes (click the
+  active chip again to return to GPU). Replies are served from a cached
+  snapshot that is rebuilt in the background once per second, so the
+  dashboard stays fast while fresh metrics are collected.
+- Node rows are styled like the nvidia-smi dashboard: **donut rings** for
+  CPU / memory / GPU utilization, a **per-core CPU heatmap** (one
+  lime-green→amber→red square per logical core, with a gradient scale), and
+  Device Temp / Power / Uptime chips on the right. Rows are fluid: on narrow
+  (phone) screens the chips and rings reflow under the node name instead of
+  overflowing the card.
+- Cluster headers are **clickable** to collapse/expand their node rows.
+  Collapsed clusters are also removed from the trend chart and legend (a
+  "N hidden" note appears instead). Collapse state is remembered per browser
+  via `localStorage`.
+- A cluster overview tile strip at the top stays visible even when a cluster
+  section is collapsed.
