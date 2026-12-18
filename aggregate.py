@@ -39,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "8080"))
+LISTEN_HOST = os.environ.get("LISTEN_HOST", "0.0.0.0")
 SSH_USER = os.environ.get("SSH_USER", "")
 API_PORT = os.environ.get("API_PORT", "8000")
 NODES_CONF = os.environ.get("NODES", "")

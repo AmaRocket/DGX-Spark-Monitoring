@@ -56,6 +56,7 @@ Wants=network-online.target
 User=${SSH_USER}
 ExecStart=/usr/bin/python3 /opt/cluster-status/aggregate.py
 Environment=LISTEN_PORT=${AGG_PORT}
+Environment=LISTEN_HOST=${LISTEN_HOST:-127.0.0.1}
 Environment=SSH_USER=${SSH_USER}
 Environment=API_PORT=${API_PORT}
 Environment=NODES=${NODES:-}
