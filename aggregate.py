@@ -29,6 +29,7 @@ Config via environment:
 import json
 import os
 import re
+import shlex
 import socket
 import subprocess
 import threading
@@ -182,6 +183,10 @@ def is_local(node):
 def ssh_collect(node):
     """Scrape one node over SSH; returns the collector.py JSON doc."""
     target = node if "@" in node else (f"{SSH_USER}@{node}" if SSH_USER else node)
+    env = f"HEALTH_PORT={API_PORT} COLLECTOR_SERVER=0"
+    key = os.environ.get("VLLM_API_KEY")
+    if key:
+        env += f" VLLM_API_KEY={shlex.quote(key)}"
     cmd = ["ssh",
            "-o", "BatchMode=yes",
            "-o", "ConnectTimeout=5",
@@ -189,7 +194,7 @@ def ssh_collect(node):
            "-o", "ControlMaster=auto",
            "-o", "ControlPersist=300",
            "-o", "ControlPath=" + os.path.expanduser("~/.ssh/cluster-status-%C"),
-           target, f"env HEALTH_PORT={API_PORT} COLLECTOR_SERVER=0 python3 -"]
+           target, f"env {env} python3 -"]
     r = subprocess.run(cmd, input=REMOTE_PAYLOAD, capture_output=True,
                        text=True, timeout=25)
     if r.returncode != 0:
