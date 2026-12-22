@@ -11,7 +11,7 @@ On the head node:
 
 ```bash
 git clone <this-repo> && cd <this-repo>
-sudo ./install.sh --head
+sudo CLUSTER_NAME=RATAMAHATA ./install.sh --head
 ```
 
 That's it. The aggregator auto-discovers the cluster's nodes (Slurm →
