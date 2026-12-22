@@ -11,6 +11,7 @@
 #   sudo NODE_NAME=node-2 HEALTH_PORT=8100 LISTEN_HOST=$(hostname -I | awk '{print $1}') ./install.sh
 #
 # Env (head mode):
+#   CLUSTER_NAME display name on the dashboard (default: hostname -s)
 #   HEAD_PORT    aggregator/dashboard port     (default 8080)
 #   SSH_USER     user for ssh to workers       (default: current user)
 #   API_PORT     inference API port to probe   (default 8000)
@@ -36,6 +37,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # ---- head-node mode: SSH-scraping aggregator, zero worker install ----------
 if [ "${1:-}" = "--head" ]; then
     AGG_PORT="${HEAD_PORT:-8080}"
+    CLUSTER_NAME="${CLUSTER_NAME:-$(hostname -s)}"
     SSH_USER="${SSH_USER:-$(logname 2>/dev/null || echo "$SUDO_USER")}"
     API_PORT="${API_PORT:-8000}"
 
@@ -60,6 +62,7 @@ Environment=LISTEN_HOST=${LISTEN_HOST:-127.0.0.1}
 Environment=SSH_USER=${SSH_USER}
 Environment=API_PORT=${API_PORT}
 Environment=NODES=${NODES:-}
+Environment=CLUSTER_NAME=${CLUSTER_NAME}
 EnvironmentFile=-${ENV_FILE}
 Restart=always
 RestartSec=5
