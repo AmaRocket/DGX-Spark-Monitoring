@@ -40,9 +40,12 @@ from the LAN or tailnet directly. The intended public surface is a reverse
 proxy in front of it (e.g. a Tailscale funnel):
 
 ```bash
-sudo tailscale funnel --bg --https=443 --set-path=/status http://127.0.0.1:8080/status
-sudo tailscale funnel --bg --https=443 --set-path=/api http://127.0.0.1:8080/api
+sudo tailscale funnel --bg --https=443 --set-path=/status http://127.0.0.1:8080/
 ```
+
+One mount is enough: funnel path mounts strip the prefix, so the aggregator's
+`/` (dashboard) and `/api/*` are both reachable under `/status/`, and the
+dashboard JS fetches `api/<node>` relative to `/status/`.
 
 Set `LISTEN_HOST=0.0.0.0` instead if you want it reachable without a proxy.
 
@@ -110,8 +113,9 @@ sudo API_PORT=8002 ./install.sh --head
   spark-1; the aggregator loads it via `EnvironmentFile` and forwards it to
   the remote probes so `/v1/models` returns the served model id. Workers need
   no key — they are classified via the vLLM GPU compute process.
-- Public surface: a Tailscale funnel on spark-1 mounting `/status` and `/api`
-  → `http://127.0.0.1:8080` (see the Quick start for the exact commands).
+- Public surface: a single Tailscale funnel mount on spark-1, `/status` →
+  `http://127.0.0.1:8080/` — nothing else is exposed to the internet (see the
+  Quick start for the exact command).
 
 ## Legacy per-node deployment
 

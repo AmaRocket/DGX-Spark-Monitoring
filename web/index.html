@@ -361,7 +361,7 @@ async function refresh() {
   // GPU-sampling delay and stall the first paint.
   const all = await Promise.all(NODES.map(async (node) => {
     try {
-      const r = await fetch(`/api/${encodeURIComponent(node.name)}`);
+      const r = await fetch(`api/${encodeURIComponent(node.name)}`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       HIST[node.name].push({
