@@ -226,3 +226,8 @@ __marimo__/
 .env
 *.env
 web/config.js
+
+# Aggregator metric history database (local state, can be large)
+history.db
+history.db-wal
+history.db-shm

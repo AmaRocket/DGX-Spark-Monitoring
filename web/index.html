@@ -26,6 +26,10 @@
   .legend { font-size: .75rem; margin-bottom: .4rem; }
   .legend span { margin-right: 1rem; }
   .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: .3rem; vertical-align: middle; }
+  .ranges { display: flex; gap: .3rem; flex-wrap: wrap; }
+  .rbtn { border: 1px solid #4b5563; border-radius: 999px; padding: .1rem .55rem; font-size: .72rem; color: #9ca3af; cursor: pointer; user-select: none; }
+  .rbtn:hover { border-color: #a3e635; }
+  .rbtn.active { border-color: #a3e635; color: #a3e635; background: rgba(163, 230, 53, .08); }
 
   .cluster-head { font-size: .95rem; font-weight: 700; margin: 1.4rem 0 .8rem; display: flex; align-items: center; gap: .6rem; cursor: pointer; user-select: none; }
   .cluster-head .pill { background: #14532d; color: #a3e635; border-radius: 999px; padding: .15rem .8rem; font-size: .75rem; }
@@ -96,7 +100,8 @@
 </div>
 
 <div class="chartbox">
-  <div class="head"><span class="title">Trends <span class="pill" id="chart-label">GPU Utilization (%)</span></span></div>
+  <div class="head"><span class="title">Trends <span class="pill" id="chart-label">GPU Utilization (%)</span></span>
+    <span class="ranges" id="ranges"></span></div>
   <div class="legend" id="legend"></div>
   <div style="display:flex">
     <div id="ylabels" style="display:flex; flex-direction:column; justify-content:space-between; font-size:.68rem; color:#6b7280; text-align:right; padding-right:6px">
@@ -149,7 +154,46 @@ const METRICS = {
   uptime: { win: 300, label: "Uptime",              fmt: v => fmtUptime(v) },
 };
 let view = "gpu";
-function toggleView(m) { view = (view === m) ? "gpu" : m; drawChart(); }
+function toggleView(m) {
+  view = (view === m) ? "gpu" : m;
+  if (range !== "live") { if (!HIST_METRICS[view]) view = "gpu"; fetchHistory(); }
+  drawChart();
+}
+
+// Long-range history (backed by the aggregator's SQLite log — see
+// history.py). "live" keeps the in-memory 5-minute window above; any other
+// range fetches /api/history for the selected metric instead. Uptime and
+// model health have no long-range chart (uptime is monotonic, model is a
+// 0/1 flag), so picking one snaps back to GPU utilization.
+const RANGES = { live: 0, "1h": 1, "24h": 24, "7d": 168, "30d": 720, "90d": 2160 };
+const HIST_METRICS = { gpu: 1, cpu: 1, mem: 1, temp: 1, power: 1 };
+let range = "live";
+let HISTREMOTE = null;         // last /api/history reply for the selected range
+let histFetchedAt = 0;         // Date.now() of the last history fetch
+const HIST_REFRESH_MS = 60000; // history only moves once a minute (rollups)
+async function fetchHistory() {
+  try {
+    const r = await fetch(`api/history?metric=${view}&hours=${RANGES[range]}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    HISTREMOTE = await r.json();
+  } catch (e) {
+    HISTREMOTE = { error: String(e), nodes: {} };
+  }
+  histFetchedAt = Date.now();
+  drawChart();
+}
+function setRange(r) {
+  range = r;
+  document.querySelectorAll("#ranges .rbtn").forEach(b =>
+    b.classList.toggle("active", b.dataset.range === r));
+  if (range !== "live") {
+    if (!HIST_METRICS[view]) view = "gpu";
+    fetchHistory();               // ends with drawChart()
+    return;
+  }
+  HISTREMOTE = null;
+  drawChart();
+}
 const collapsed = new Set();       // cluster names currently collapsed
 try { JSON.parse(localStorage.getItem("cs-collapsed") || "[]").forEach(c => collapsed.add(c)); } catch (e) {}
 
@@ -241,6 +285,7 @@ function heatColor(p) {
 function barEl(pct, cls) { return `<div class="bar"><div class="${cls}" style="width:${Math.max(1, Math.min(100, pct))}%"></div></div>`; }
 
 function drawChart() {
+  if (range !== "live") { drawHistoryChart(); return; }
   const svg = document.getElementById("chart");
   const W = 600, H = 160;
   const m = METRICS[view];
@@ -282,6 +327,82 @@ function drawChart() {
   document.getElementById("x-start").textContent = `${mins}m ago`;
   document.getElementById("x-mid").textContent = `${mins / 2}m ago`;
 }
+
+// Long-range chart: one avg line per node from /api/history (rollups), same
+// visual language as the live chart — percent metrics on a fixed 0–100 axis,
+// everything else auto-scaled across the visible nodes.
+function drawHistoryChart() {
+  const svg = document.getElementById("chart");
+  const W = 600, H = 160;
+  const m = METRICS[view];
+  let grid = `<line x1="0" y1="${H-1}" x2="${W}" y2="${H-1}" stroke="#374151"/>`
+    + `<line x1="0" y1="1" x2="${W}" y2="1" stroke="#1f2937"/>`
+    + `<line x1="0" y1="${H/2}" x2="${W}" y2="${H/2}" stroke="#1f2937"/>`;
+  const data = HISTREMOTE && !HISTREMOTE.error ? HISTREMOTE : null;
+  // Keep the dashboard's node order/colors; history may also know nodes the
+  // config no longer lists.
+  const names = Object.keys((data && data.nodes) || {});
+  const ordered = NODES.filter(n => names.includes(n.name)).map(n => n.name)
+    .concat(names.filter(n => !NODES.some(x => x.name === n)));
+  const series = ordered.map(n => data.nodes[n]).filter(s => s.ts.length > 1);
+  if (!series.length) {
+    svg.innerHTML = grid;
+    document.getElementById("legend").innerHTML =
+      `<span style="color:#6b7280">${(HISTREMOTE && HISTREMOTE.error) ? "history unavailable — " + esc(HISTREMOTE.error) : "no history in this range yet"}</span>`;
+    document.getElementById("chart-label").textContent = `${m.label} · ${range}`;
+    return;
+  }
+  const vals = series.flatMap(s => s.avg);
+  let lo, hi;
+  if (view === "gpu" || view === "cpu" || view === "mem") { lo = 0; hi = 100; }
+  else {
+    lo = Math.min(...vals); hi = Math.max(...vals);
+    if (!isFinite(lo)) { lo = 0; hi = 1; }
+    if (hi - lo < 1e-9) { const p = Math.max(1, Math.abs(hi) * 0.05); lo -= p; hi += p; }
+    else { const pad = (hi - lo) * 0.08; lo -= pad; hi += pad; }
+    lo = Math.max(0, lo);
+  }
+  const t0 = series[0].ts[0];
+  const t1 = Math.max(...series.map(s => s.ts[s.ts.length - 1]), t0 + 1);
+  const xOf = ts => (ts - t0) / (t1 - t0) * W;
+  const yOf = v => H - (v - lo) / (hi - lo) * (H - 4) - 2;
+  series.forEach((s, i) => {
+    const pts = s.ts.map((ts, j) =>
+      `${xOf(ts).toFixed(1)},${yOf(s.avg[j]).toFixed(1)}`).join(" ");
+    const name = ordered[i];
+    const idx = NODES.findIndex(n => n.name === name);
+    const color = COLORS[(idx >= 0 ? idx : i) % COLORS.length];
+    grid += `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" opacity="0.9"/>`;
+  });
+  svg.innerHTML = grid;
+  document.getElementById("legend").innerHTML = ordered.map((n, i) => {
+    const idx = NODES.findIndex(x => x.name === n);
+    const color = COLORS[(idx >= 0 ? idx : i) % COLORS.length];
+    return `<span><span class="sw" style="background:${color}"></span>${esc(n)}</span>`;
+  }).join("");
+  document.getElementById("chart-label").textContent = `${m.label} · ${range}`;
+  document.getElementById("ylabels").innerHTML =
+    `<span>${m.fmt(hi)}</span><span>${m.fmt((hi + lo) / 2)}</span><span>${m.fmt(lo)}</span>`;
+  // X labels become clock/calendar times for anything longer than 2 days.
+  const spansDays = (t1 - t0) > 48 * 3600;
+  const fmtT = ts => {
+    const d = new Date(ts * 1000);
+    return spansDays ? d.toLocaleDateString([], { month: "short", day: "numeric" })
+                     : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  };
+  document.getElementById("x-start").textContent = fmtT(t0);
+  document.getElementById("x-mid").textContent = fmtT(t0 + (t1 - t0) / 2);
+}
+
+// Range chips: Live uses the in-memory window, the rest pull from history.
+Object.keys(RANGES).forEach(r => {
+  const b = document.createElement("span");
+  b.className = "rbtn" + (r === "live" ? " active" : "");
+  b.dataset.range = r;
+  b.textContent = r;
+  b.onclick = () => setRange(r);
+  document.getElementById("ranges").appendChild(b);
+});
 
 function render(data, error, node) {
   const el = document.getElementById(`row-${node.name}`);
@@ -357,6 +478,9 @@ function tiles(all) {
 }
 
 async function refresh() {
+  // In history mode the live scrape loop keeps the node cards fresh while the
+  // history series itself only moves once a minute (rollup cadence).
+  if (range !== "live" && Date.now() - histFetchedAt > HIST_REFRESH_MS) fetchHistory();
   // Fetch all nodes in parallel — sequential awaits would stack each node's
   // GPU-sampling delay and stall the first paint.
   const all = await Promise.all(NODES.map(async (node) => {

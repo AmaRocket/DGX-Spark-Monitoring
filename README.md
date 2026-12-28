@@ -34,6 +34,15 @@ Environment overrides for `--head` mode:
 | `NODES` | explicit node list (disables discovery) | — |
 | `CLUSTER_NAME` | dashboard title / cluster name | head node's hostname |
 | `VLLM_API_KEY` | sent to `/v1/models` if your server needs auth | — |
+| `HISTORY_DB` | SQLite file for the metric history | `/opt/cluster-status/history.db` |
+| `HISTORY_RAW_S` | how long raw 1s samples are kept | `3600` (1h) |
+| `HISTORY_RETENTION_DAYS` | how long 1-minute rollups are kept | `90` |
+| `HISTORY_ENABLED` | set to `0` to turn history logging off | `1` |
+
+Every scrape is logged by the aggregator (see `history.py`): raw samples for
+an hour, then 1-minute min/avg/max rollups for 90 days — roughly 130k rows
+per node for the full window, a few MB of SQLite. Nothing is installed on
+workers; history lives entirely on the head node.
 
 The aggregator binds to **localhost only** by default — it is not reachable
 from the LAN or tailnet directly. The intended public surface is a reverse
@@ -55,6 +64,7 @@ Set `LISTEN_HOST=0.0.0.0` instead if you want it reachable without a proxy.
 |---|---|---|
 | `aggregate.py` | Head-node aggregator: node discovery, SSH scraping, serves dashboard + JSON API | Head node |
 | `collector.py` | Metric collection logic. Runs in-process on the head and is piped over SSH (`python3 - < collector.py`) as the remote probe — one source of truth for both paths | Head (and transiently on workers) |
+| `history.py` | Long-term metric log: raw samples (1h) + 1-minute min/avg/max rollups (90 days) in a local SQLite file | Head node |
 | `install.sh` | `--head`: automated one-node install. Without flags: legacy per-node collector install | Head / every node |
 | `web/index.html` | Single-page dashboard (tiles, trend chart, per-node rows) | Served by the aggregator |
 | `nodes.txt.example` | Optional explicit node list template | Head node |
@@ -176,6 +186,14 @@ The aggregator answers:
 | `GET /config.js` | dashboard config generated from discovery |
 | `GET /api/nodes` | `{"cluster": ..., "nodes": {name: doc}}` for the whole cluster |
 | `GET /api/<node>` | one node's status doc (502 with an error doc if the node is unreachable) |
+| `GET /api/history` | long-range series: `?metric=<key>&node=<name>&hours=<H>` |
+
+`/api/history` serves the logged history for one metric (`gpu`, `cpu`, `mem`,
+`temp`, `power`, `model`, `uptime`) as `{"metric", "hours", "step_s", "nodes":
+{name: {ts: [], lo: [], avg: [], hi: []}}}`. Windows inside the raw hour come
+from the raw samples (step 1s); anything longer from the 1-minute rollups,
+downsampled server-side to ≤800 buckets so a 90-day request stays small.
+`node` is optional and filters to a single node.
 
 Each node doc has the same shape whether collected in-process or over SSH:
 
@@ -208,6 +226,13 @@ the CPU heatmap.
   active chip again to return to GPU). Replies are served from a cached
   snapshot that is rebuilt in the background once per second, so the
   dashboard stays fast while fresh metrics are collected.
+- **Long-range history** — range chips on the trend chart (Live / 1h /
+  24h / 7d / 30d / 90d) switch the chart from the live in-memory window to
+  the aggregator's logged history (`/api/history`). History covers GPU /
+  CPU / memory utilization, temperature and power for every node; the
+  series re-fetches once a minute while a range is selected. Uptime and
+  model health have no long-range chart, so picking a range while one of
+  them is active snaps the metric back to GPU utilization.
 - Node rows are styled like the nvidia-smi dashboard: **donut rings** for
   CPU / memory / GPU utilization, a **per-core CPU heatmap** (one
   lime-green→amber→red square per logical core, with a gradient scale), and

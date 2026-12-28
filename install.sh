@@ -44,9 +44,13 @@ if [ "${1:-}" = "--head" ]; then
     mkdir -p /opt/cluster-status/web
     install -m 755 "$HERE/aggregate.py" /opt/cluster-status/aggregate.py
     install -m 755 "$HERE/collector.py" /opt/cluster-status/collector.py
+    install -m 755 "$HERE/history.py" /opt/cluster-status/history.py
     [ -f "$HERE/web/index.html" ] && install -m 644 "$HERE/web/index.html" /opt/cluster-status/web/index.html
     # Optional explicit node list: one host per line, user@host allowed.
     [ -f "$HERE/nodes.txt" ] && install -m 644 "$HERE/nodes.txt" /opt/cluster-status/nodes.txt
+    # The metric history database lives next to the code; the service user
+    # (not root) must be able to create and write it.
+    chown "${SSH_USER}" /opt/cluster-status
 
     cat > /etc/systemd/system/cluster-status-aggregator.service <<EOF
 [Unit]
@@ -63,6 +67,7 @@ Environment=SSH_USER=${SSH_USER}
 Environment=API_PORT=${API_PORT}
 Environment=NODES=${NODES:-}
 Environment=CLUSTER_NAME=${CLUSTER_NAME}
+Environment=HISTORY_DB=/opt/cluster-status/history.db
 EnvironmentFile=-${ENV_FILE}
 Restart=always
 RestartSec=5

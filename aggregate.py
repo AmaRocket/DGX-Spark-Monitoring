@@ -10,6 +10,7 @@ Endpoints:
   /config.js      dashboard config generated from discovery (no hand-editing)
   /api/nodes      aggregated status of every node
   /api/<node>     per-node status doc (same schema as collector.py)
+  /api/history    long-range metric series (?metric=gpu&node=X&hours=24)
 
 Node discovery, in order of precedence:
   1. NODES env var (comma/space separated, "user@host" allowed)
@@ -25,6 +26,14 @@ Config via environment:
   NODES         explicit node list, overrides discovery
   CACHE_TTL     scrape interval in seconds  (default 1)
   REDISCOVER_S  re-discovery interval       (default 300)
+
+History (see history.py): every scrape is logged to a local SQLite file —
+raw samples for an hour, 1-minute min/avg/max rollups for 90 days — and
+served back by /api/history for long-range charts.
+  HISTORY_DB              sqlite file path      (default: history.db next to this file)
+  HISTORY_RAW_S           raw-sample retention  (default 3600)
+  HISTORY_RETENTION_DAYS  rollup retention      (default 90)
+  HISTORY_ENABLED         set to 0 to disable   (default on)
 """
 import json
 import os
@@ -36,7 +45,9 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote
+
+import history
 
 LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "8080"))
 LISTEN_HOST = os.environ.get("LISTEN_HOST", "0.0.0.0")
@@ -237,6 +248,7 @@ def refresh_once():
         name = display_name(node)
         try:
             doc = collect_node(node)
+            history.record(name, doc)   # long-term log; safe no-op if disabled
             with _cache_lock:
                 _cache[name] = {"ts": time.time(), "data": doc, "error": None}
         except Exception as e:
@@ -338,6 +350,18 @@ class Handler(BaseHTTPRequestHandler):
                     out["nodes"][n] = (entry["data"] if entry.get("data")
                                        else {"error": entry.get("error") or "collecting"})
                 self._send(200, json.dumps(out).encode(), "application/json")
+            elif path == "/api/history":
+                qs = parse_qs(self.path.split("?", 1)[-1])
+                metric = qs.get("metric", ["gpu"])[0]
+                node = qs.get("node", [None])[0]
+                try:
+                    hours = float(qs.get("hours", ["6"])[0])
+                except ValueError:
+                    hours = 6.0
+                out = history.query(metric=metric, node=node, hours=hours)
+                out["cluster"] = os.environ.get(
+                    "CLUSTER_NAME", socket.gethostname().split(".")[0])
+                self._send(200, json.dumps(out).encode(), "application/json")
             elif path.startswith("/api/"):
                 name = unquote(path[len("/api/"):]).rstrip("/")
                 with _cache_lock:
@@ -369,9 +393,14 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     os.environ.setdefault("HEALTH_PORT", API_PORT)
+    history.start()   # long-term metric log (no-op when HISTORY_ENABLED=0)
     threading.Thread(target=refresh_loop, daemon=True).start()
     print(f"cluster aggregator on 0.0.0.0:{LISTEN_PORT} — dashboard at "
           f"http://<this-host>:{LISTEN_PORT}/")
+    if history.ENABLED:
+        print(f"metric history in {history.DB_PATH} "
+              f"(1s raw for {history.RAW_TTL_S / 3600:.0f}h, "
+              f"{history.ROLLUP_S}s rollups for {history.RETENTION_DAYS:.0f} days)")
     ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler).serve_forever()
 
 
