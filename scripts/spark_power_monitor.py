@@ -365,7 +365,9 @@ def _run_priv(cmd, timeout=5):
     fails (ethtool -m and nvme get-feature need root; DGX clusters typically
     run with passwordless sudo for the admin user)."""
     out = _run(cmd, timeout)
-    if out is not None and "not permitted" not in out and "Permission denied" not in out:
+    denied = out is None or not out.strip() \
+        or "not permitted" in out or "Permission denied" in out
+    if not denied:
         return out
     return _run(["sudo", "-n"] + cmd, timeout)
 
