@@ -360,6 +360,16 @@ def _run(cmd, timeout=5):
         return None
 
 
+def _run_priv(cmd, timeout=5):
+    """Run cmd, retrying via non-interactive sudo if unprivileged access
+    fails (ethtool -m and nvme get-feature need root; DGX clusters typically
+    run with passwordless sudo for the admin user)."""
+    out = _run(cmd, timeout)
+    if out is not None and "not permitted" not in out and "Permission denied" not in out:
+        return out
+    return _run(["sudo", "-n"] + cmd, timeout)
+
+
 def parse_ethtool_module_hex(out):
     """ethtool -m hexdump -> bytes (SFF-8636 style, address-ordered).
 
@@ -451,12 +461,12 @@ def parse_mlxlink(out):
 
 def query_dom(iface):
     """Best-effort transceiver telemetry for one netdev."""
-    hexout = _run(["ethtool", "-m", iface, "hex", "on"])
+    hexout = _run_priv(["ethtool", "-m", iface, "hex", "on"])
     if hexout:
         data = parse_ethtool_module_hex(hexout)
         if any(data):
             return parse_dom(data)
-    plain = _run(["ethtool", "-m", iface])
+    plain = _run_priv(["ethtool", "-m", iface])
     if plain and re.search(r"\bIdentifier\b", plain):
         m = re.search(r"Identifier\s*:\s*(0x[0-9a-fA-F]+|\d+)", plain)
         ident = int(m.group(1), 0) if m else None
@@ -523,7 +533,7 @@ def nvme_power_state():
         except OSError:
             ns = []
         dev = f"/dev/{ns[0]}" if ns else f"/dev/{nv}"
-        feat = _run(["nvme", "get-feature", dev, "-f", "0x02", "-H"])
+        feat = _run_priv(["nvme", "get-feature", dev, "-f", "0x02", "-H"])
         if feat:
             m = re.search(r"[Pp]ower\s+[Ss]tate\s*:\s*(\S+)", feat)
             if m:
