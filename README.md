@@ -58,6 +58,42 @@ dashboard JS fetches `api/<node>` relative to `/status/`.
 
 Set `LISTEN_HOST=0.0.0.0` instead if you want it reachable without a proxy.
 
+## Full-system power telemetry (no nvidia-smi)
+
+`scripts/spark_power_monitor.py` reads power straight from sysfs instead of
+`nvidia-smi`, so it keeps working when the driver/CLI does not, and it sees
+rails `nvidia-smi` never exposes:
+
+- **SPBM board controller** (`dgx_spbm_power` / `spbm*` hwmon, discovered by
+  `name` — never a hardcoded `hwmonN`): per-rail watts for `dc_input` (full DC
+  input), `sys_total` (whole board incl. ConnectX-7, NVMe, fans), `soc_pkg`,
+  `cpu_gpu`, `gpu`, `dla`, `cpu_p`/`cpu_e`, `vcore`, `prereg`, and the
+  `pl1`/`pl2`/`syspl1`/`syspl2` limits. Instantaneous watts come from
+  `power*_input` (µW); exact interval-average watts come from
+  `energy*_input` counter deltas over `--interval`, with 32-bit wraparound
+  handled. A built-in cross-check warns if the two disagree by an order of
+  magnitude (the hwmon ABI says energy is µJ, the SPBM driver is assumed to
+  report mJ — the check makes a wrong unit assumption visible instead of
+  silently wrong).
+- **Everything else in sysfs**: all other `hwmon` devices and
+  `/sys/class/power_supply/*` are scanned for extra voltage/current/power
+  rails (NVMe, board sensors).
+- **ConnectX-7**: `mlx5_core` netdevs are auto-discovered; link state/speed,
+  RDMA port counters and Ethernet rate counters are read, and QSFP DOM
+  power/voltage/current/temp via `ethtool -m` / `mlxlink` when available
+  (passive DACs are marked `passive_dac_or_no_dom`, which is normal, not an
+  error).
+- **NVMe** power state via the `nvme` CLI when present.
+
+```bash
+python3 scripts/spark_power_monitor.py --interval 1 --count 5          # table
+python3 scripts/spark_power_monitor.py --format json --count 1 | jq .
+```
+
+`--count 0` (default) samples continuously; `SIGINT`/`SIGTERM` exit cleanly.
+Table output marks the key rails with `*` and ends with sanity checks —
+`dc_input >= sys_total >= soc_pkg` should always hold.
+
 ## Components
 
 | File | Purpose | Runs on |
@@ -65,6 +101,7 @@ Set `LISTEN_HOST=0.0.0.0` instead if you want it reachable without a proxy.
 | `aggregate.py` | Head-node aggregator: node discovery, SSH scraping, serves dashboard + JSON API | Head node |
 | `collector.py` | Metric collection logic. Runs in-process on the head and is piped over SSH (`python3 - < collector.py`) as the remote probe — one source of truth for both paths | Head (and transiently on workers) |
 | `history.py` | Long-term metric log: raw samples (1h) + 1-minute min/avg/max rollups (90 days) in a local SQLite file | Head node |
+| `scripts/spark_power_monitor.py` | Standalone full-system power telemetry — reads the SPBM board controller's hwmon rails (`dc_input`, `sys_total`, `soc_pkg`, …) without `nvidia-smi`, plus ConnectX-7 link/transceiver DOM and NVMe power state | Any node, ad hoc |
 | `install.sh` | `--head`: automated one-node install. Without flags: legacy per-node collector install | Head / every node |
 | `web/index.html` | Single-page dashboard (tiles, trend chart, per-node rows) | Served by the aggregator |
 | `nodes.txt.example` | Optional explicit node list template | Head node |
