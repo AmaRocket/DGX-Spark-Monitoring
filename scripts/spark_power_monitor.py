@@ -578,7 +578,6 @@ def sample(tracker, prev_eth, interval):
         "connectx": cx,
         "nvme": nvme_power_state(),
         "_eth_raw": eth,          # carried between samples, stripped on output
-        "_t": now,
     }
 
 
