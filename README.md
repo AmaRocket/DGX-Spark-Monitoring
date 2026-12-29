@@ -226,8 +226,11 @@ The aggregator answers:
 | `GET /api/history` | long-range series: `?metric=<key>&node=<name>&hours=<H>` |
 
 `/api/history` serves the logged history for one metric (`gpu`, `cpu`, `mem`,
-`temp`, `power`, `model`, `uptime`) as `{"metric", "hours", "step_s", "nodes":
-{name: {ts: [], lo: [], avg: [], hi: []}}}`. Windows inside the raw hour come
+`temp`, `power`, `power_total`, `model`, `uptime`) as `{"metric", "hours",
+"step_s", "nodes": {name: {ts: [], lo: [], avg: [], hi: []}}}`. `power` is the
+nvidia-smi GPU-only draw; `power_total` is the SPBM board controller's
+full-DC-input (`dc_input`, falling back to `sys_total`) and is only present
+when the `dgx_spbm_power`/`spbm` hwmon driver is loaded. Windows inside the raw hour come
 from the raw samples (step 1s); anything longer from the 1-minute rollups,
 downsampled server-side to ≤800 buckets so a 90-day request stays small.
 `node` is optional and filters to a single node.

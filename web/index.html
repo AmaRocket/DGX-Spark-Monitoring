@@ -275,6 +275,14 @@ function sysMemUsed(d) {
   const vram = (d.gpus[0]?.mem_used_mib || 0) / 1024;   // nvidia-smi reports MiB
   return Math.max(0, d.mem_total_gib - (d.mem_available_gib ?? 0) - vram);
 }
+// Full-board power: the SPBM controller's DC input when its driver is loaded
+// (whole board incl. ConnectX-7/NVMe/fans), else nvidia-smi's GPU-only draw.
+function boardPowerW(d) {
+  const r = d.power_rails || {};
+  if (r.dc_input != null) return r.dc_input;
+  if (r.sys_total != null) return r.sys_total;
+  return d.power_w;
+}
 function tempClass(t) { return t >= 70 ? "temp-hot" : t >= 55 ? "temp-warm" : "temp-cool"; }
 // Lime-green → amber → red like the nvidia-smi heatmap scale.
 function heatColor(p) {
@@ -454,9 +462,10 @@ function tiles(all) {
   const up = ok.filter(d => d.model.healthy).length;
   document.getElementById("t-model").textContent = `${up}/${ok.length}`;
   document.getElementById("t-model-d").textContent = ok.flatMap(d => d.model.models).join(", ") || "inference engines running";
-  const pw = ok.reduce((a, d) => a + (d.power_w || 0), 0);
+  const pw = ok.reduce((a, d) => a + (boardPowerW(d) || 0), 0);
   document.getElementById("t-power").textContent = pw ? `${pw.toFixed(0)} W` : "—";
-  document.getElementById("t-power-d").textContent = "total GPU board draw";
+  const board = ok.some(d => d.power_rails && (d.power_rails.dc_input != null || d.power_rails.sys_total != null));
+  document.getElementById("t-power-d").textContent = board ? "total board draw (DC in)" : "total GPU board draw";
   // Per-cluster online pill + overview tile
   CLUSTERS.forEach((c, i) => {
     const cOk = c.nodes.map(n => {
@@ -493,7 +502,7 @@ async function refresh() {
         cpu: d.cpu_util_pct || 0,
         mem: d.mem_total_gib ? 100 * (sysMemUsed(d) || 0) / d.mem_total_gib : 0,
         temp: d.gpus[0]?.temp_c || 0,
-        power: d.power_w || 0,
+        power: boardPowerW(d) || 0,
         uptime: d.uptime_s || 0,
       });
       if (HIST[node.name].length > MAXPTS) HIST[node.name].shift();

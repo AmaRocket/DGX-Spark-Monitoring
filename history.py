@@ -42,7 +42,8 @@ MAX_POINTS = 800   # cap on series length returned by query()
 # model's VRAM reservation from used system memory — GB10 unified memory).
 # GB10 nodes have a single GPU, so GPU 0 is the node's story; gpu.proc mem
 # is folded into `mem` the same way the dashboard does it.
-METRICS = ("gpu", "cpu", "mem", "temp", "power", "model", "uptime")
+METRICS = ("gpu", "cpu", "mem", "temp", "power", "power_total", "model",
+           "uptime")
 
 _buf = []                          # (ts, node, key, value) rows waiting to be written
 _buf_lock = threading.Lock()
@@ -91,6 +92,13 @@ def extract(doc):
     out.append(("model", 1.0 if m.get("healthy") else 0.0))
     if doc.get("uptime_s") is not None:
         out.append(("uptime", float(doc["uptime_s"])))
+    # Full-board power from the SPBM controller when its driver is loaded
+    # (dc_input = full DC input, sys_total = whole board) — distinct from the
+    # nvidia-smi GPU-only `power` metric above, so both are chartable.
+    rails = doc.get("power_rails") or {}
+    total = rails.get("dc_input", rails.get("sys_total"))
+    if total is not None:
+        out.append(("power_total", float(total)))
     return out
 
 

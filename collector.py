@@ -14,6 +14,7 @@ Config via environment:
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -158,6 +159,101 @@ def inference_process_running():
     return None
 
 
+def _spbm_hwmon_dir(base="/sys/class/hwmon"):
+    """The SPBM board power controller's hwmon dir, or None if the driver
+    (dgx_spbm_power / community spbm) is not loaded.
+
+    Matched by the hwmon `name` attribute, never by instance number —
+    hwmonN renumbers across boots.
+    """
+    try:
+        for h in sorted(os.listdir(base)):
+            d = os.path.join(base, h)
+            try:
+                with open(os.path.join(d, "name")) as f:
+                    name = f.read().strip().lower()
+            except OSError:
+                continue
+            if "spbm" in name:
+                return d
+    except OSError:
+        pass
+    return None
+
+
+def _read_labeled_rails(hwdir, prefix, scale):
+    """prefix<N>_input / prefix<N>_label pairs -> {label: value} in `scale` units."""
+    rails = {}
+    try:
+        names = os.listdir(hwdir)
+    except OSError:
+        return rails
+    for f in names:
+        m = re.match(rf"^{prefix}(\d+)_input$", f)
+        if not m:
+            continue
+        try:
+            with open(os.path.join(hwdir, f"{prefix}{m.group(1)}_label")) as fh:
+                label = fh.read().strip()
+        except OSError:
+            label = f"{prefix}{m.group(1)}"
+        if not label:
+            label = f"{prefix}{m.group(1)}"
+        try:
+            with open(os.path.join(hwdir, f)) as fh:
+                rails[label] = round(float(fh.read().strip()) * scale, 3)
+        except (OSError, ValueError):
+            continue
+    return rails
+
+
+def spbm_power_rails(hwdir=None):
+    """Full-board power rails from the SPBM controller, in watts.
+
+    {label: W} from power*_label / power*_input (uW -> W), plus
+    {"_limits": {label: W}} from power*_rated / power*_max. {} when the
+    driver is not loaded — the doc shape stays stable either way.
+
+    Energy-counter deltas (exact interval-average watts) are NOT computed
+    here: this collector runs as a one-shot probe when piped over SSH, so
+    it has no previous sample to delta against. scripts/
+    spark_power_monitor.py does that when you need it; here the
+    instantaneous rails are the story.
+    """
+    d = hwdir or _spbm_hwmon_dir()
+    if d is None:
+        return {}
+    out = {}
+    try:
+        powers = _read_labeled_rails(d, "power", 1e-6)
+        # Skip auto-generated names ("power7") — only labeled rails tell a story.
+        out.update({k: v for k, v in powers.items()
+                    if not re.match(r"^power\d+$", k)})
+        limits = {}
+        for f in os.listdir(d):
+            m = re.match(r"^power(\d+)_(rated|max|cap)$", f)
+            if not m:
+                continue
+            lab_file = os.path.join(d, f"power{m.group(1)}_label")
+            try:
+                with open(lab_file) as fh:
+                    label = fh.read().strip()
+            except OSError:
+                label = f"power{m.group(1)}"
+            try:
+                with open(os.path.join(d, f)) as fh:
+                    limits[label] = round(float(fh.read().strip()) * 1e-6, 3)
+            except (OSError, ValueError):
+                continue
+        if limits:
+            out["_limits"] = limits
+    except Exception:
+        # Telemetry must never break the node doc; an unreadable controller
+        # is simply absent from the output.
+        return {}
+    return out
+
+
 def model_status():
     """Probe vLLM /health and /v1/models; return status dict."""
     status = {"healthy": False, "role": "api", "models": []}
@@ -218,6 +314,7 @@ def collect():
         "mem_available_gib": mem.get("MemAvailable"),
         "gpus": gpu_stats(),
         "gpu_proc_mem_mib": gpu_process_memory(),
+        "power_rails": spbm_power_rails(),
         "model": model_status(),
     }
 
