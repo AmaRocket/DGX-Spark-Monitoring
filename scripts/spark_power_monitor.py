@@ -537,7 +537,9 @@ def nvme_power_state():
         dev = f"/dev/{ns[0]}" if ns else f"/dev/{nv}"
         feat = _run_priv(["nvme", "get-feature", dev, "-f", "0x02", "-H"])
         if feat:
-            m = re.search(r"[Pp]ower\s+[Ss]tate\s*:\s*(\S+)", feat)
+            # Line looks like: "Power State   (PS): 4" — allow the
+            # parenthesized short name between the label and the colon.
+            m = re.search(r"[Pp]ower\s+[Ss]tate[^:\n]*:\s*(\S+)", feat)
             if m:
                 entry["power_state"] = m.group(1)
                 entry["feature_raw"] = feat.strip().splitlines()[0]
